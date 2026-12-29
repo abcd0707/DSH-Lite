@@ -9,12 +9,12 @@ local.properties
 out/
 *.apk
 
-# Generated runtime assets (large files, produce them with runtime-build/build-m0.sh)
+# Generated runtime assets (large files, see runtime-build/ASSETS.md)
+# The prebuilt tar assets needed for a complete APK live in the GitHub Release
+# v0.4.38-runtime-assets; fetch them with runtime-build/fetch-assets.sh.
 app/src/main/assets/runtime/
+app/src/main/assets/engine/runtime-extras.tar
 node_modules/
-*.tar
-*.tar.gz
-*.tar.zst
 runtime-build/rootfs*
 runtime-build/husk
 runtime-build/husk-*
@@ -23,6 +23,7 @@ runtime-build/install-tmp/
 runtime-build/*.log
 runtime-build/*.status
 runtime-build/.husk-install-state
+runtime-build/dsh/node_modules/
 
 # Signing / secrets
 *.jks

@@ -88,7 +88,7 @@ preload 桥：127.0.0.1 HTTP + WebSocket
 
 - `Husk` 负责在 Android 应用内持有 Linux 用户态环境并监督引擎进程。
 - `DSH` 使用官方 npm 包；`preload.mjs` 和 `dsh-lite-bridge` 是本项目自己的连接层，负责把 App 的请求交给 DSH，并把 DSH 事件送回界面。
-- 运行环境、Node、DSH 和 1.1 GB 左右的 rootfs 不放在 Git 仓库里，由构建脚本生成。
+- 运行环境、Node、DSH 和 1.1 GB 左右的 rootfs 不放在 Git 仓库里：可直接从 [v0.4.38-assets Release](https://github.com/abcd0707/DSH-Lite/releases/tag/v0.4.38-assets) 下载预构建资产，或用 `runtime-build/build-m0.sh` 生成；详见 [runtime-build/ASSETS.md](runtime-build/ASSETS.md)。
 
 ### 覆盖安装时的增量运行时
 
@@ -106,7 +106,7 @@ preload 桥：127.0.0.1 HTTP + WebSocket
   - 驱动日志确认走 `kbase: CSF driver, uAPI version 1.38` 与 `panvk: arch v14`，未依赖 `/dev/dri/renderD128`。
 - 引擎页提供「GPU 后端」恢复默认配置，以及「GPU 路径诊断」/「复制 GPU 诊断」复测入口。
 - 旧代 Mali（JM）、Adreno 或 ROM 直接拒绝 kbase ioctl 的设备仍无法使用 GPU；`/dev/dri/*` 节点的 `EPERM` 不影响上述 CSF 路径。
-- 当前没有打包完整桌面 OpenGL/EGL 图形栈，也没有 Blender；对话模型推理始终由用户配置的模型服务完成，不在手机 GPU 上运行。
+- 已打包 Mesa 27.0.0-devel 的 EGL/GLES/GBM/Zink OpenGL 栈与诊断工具；没有 Blender；对话模型推理始终由用户配置的模型服务完成，不在手机 GPU 上运行。CUDA 在 Android 非 Root 环境下不受支持。
 
 ## 从源码构建
 
@@ -118,6 +118,17 @@ preload 桥：127.0.0.1 HTTP + WebSocket
 - 首次构建需要联网下载 Husk、Ubuntu base 和 DSH 依赖。
 
 ### 构建步骤
+
+**方式一（推荐，最快）**：从 [v0.4.38-assets Release](https://github.com/abcd0707/DSH-Lite/releases/tag/v0.4.38-assets) 下载三个 tar 资产（`husk-arm64.tar`、`rootfs.tar`、`runtime-extras.tar`），按 [runtime-build/ASSETS.md](runtime-build/ASSETS.md) 放到 `app/src/main/assets/` 对应目录：
+
+```bash
+git clone https://github.com/abcd0707/DSH-Lite.git
+cd DSH-Lite
+# 按 ASSETS.md 放置三个 tar 文件后：
+gradle assembleDebug --no-daemon
+```
+
+**方式二（从零生成）**：
 
 ```bash
 git clone https://github.com/abcd0707/DSH-Lite.git
