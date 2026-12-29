@@ -1,3 +1,11 @@
+# The web profile disables full-text session search (openAt: never). Enable the
+# in-memory index lazily on the first search so DSH Lite can search titles and
+# message content without adding a persistent index file.
+- id: session-query-sqlite
+  config:
+    path: ':memory:'
+    openAt: first-search
+
 - insert:
     - id: dsh-lite-bridge
       name: /opt/app/bridge/index.js

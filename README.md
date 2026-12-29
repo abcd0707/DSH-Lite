@@ -1,5 +1,7 @@
 # DSH Lite
 
+<p align="center"><img src="docs/icon.svg" width="96" alt="DSH Lite 应用图标" /></p>
+
 > **项目状态：早期测试阶段（Early Testing / Pre-release）**
 >
 > DSH Lite 目前是一个实验性项目，功能和界面都在快速变化，**不建议用于生产环境或重要数据**。测试版可能出现对话丢失、工具执行异常、运行环境崩溃或数据损坏，请先备份并在可接受的测试设备上使用。
@@ -28,7 +30,13 @@ DSH Lite 是一个运行在 Android 上的本地 AI 编程智能体客户端。�
 - **模型渠道**：支持 DeepSeek API Key；支持自定义 OpenAI-compatible、OpenAI Responses、Anthropic Messages、Google Gemini 兼容渠道；支持发现模型、选择模型和设置新对话默认模型。
 - **恢复与重试**：网络请求失败会重试；WebSocket 断线会自动重连；引擎被后台重启后会尝试接管新实例并恢复最近的非空主会话。
 - **模型请求重试**：使用 DSH 自带的重试机制；自定义渠道会使用较短的流空闲超时，并在界面显示重试状态。
-- **GPU 调用**：设备支持时，运行环境会向 Ubuntu 暴露 Mali/Adreno GPU 节点并加载 Husk 提供的 Vulkan 驱动；无界面程序可以调用设备 GPU 做图形或计算加速。
+- **GPU 支持（CSF 新代 Mali，默认启用）**：内置 Mesa 26.3.1 通用 PanVK，直连 `/dev/mali0` CSF UAPI，真机 Vulkan 队列提交实测通过；详见「GPU 支持」。
+- **后台保活**：使用前台服务和常驻通知保持引擎与连接；设置页提供通知权限、忽略电池优化和系统后台设置入口，服务本身会做引擎 `/v1/meta` 健康检查并在无响应时自动重启。
+- **审批与提问**：工具越权时显示审批卡（允许一次/拒绝），`ask_user_question` 显示选项和自定义回答；设置会话权限时可选择权限档位，完全权限需要二次确认。
+- **会话管理**：会话列表、全文搜索、切换、重命名、归档/恢复；支持把所有会话日志导出为 ZIP，并从备份导入，导入时会停止并重启引擎。
+- **内存监控与上限**：本机引擎页显示当前 RSS、峰值 RSS、JS 堆占用，并可设置引擎最大内存（2–6 GB 或不限制）；设置保存在 rootfs 内，重启引擎后通过 `ulimit -v` 与 V8 堆上限生效。
+- **阅读体验**：手动向上滑动查看历史时，模型流式输出不再强制把列表拉回底部；滚回底部后恢复自动跟随。
+- **绝对路径搜索修复**：`glob`/`grep` 传入工作区内的绝对路径时，桥会自动把 ripgrep 的搜索目标转成相对路径，绕开 Husk 对绝对路径的 stat 限制。
 
 当前界面和功能还在不断调整，以上列表不是最终产品范围。
 
@@ -44,7 +52,7 @@ DSH Lite 是一个运行在 Android 上的本地 AI 编程智能体客户端。�
 | 运行环境 | Husk + 无桌面 Ubuntu + Node + DSH | 以 DSH Go 自身实现为准 |
 | 模型接入 | DeepSeek API Key + 自定义 API Key 渠道 | 更完整的官方渠道、自定义渠道和登录/订阅能力 |
 | 环境与扩展 | 本机运行环境；功能范围较小 | 远程主机、目录共享、语音、生图、插件、主题等更完整 |
-| 会话与交互 | 自动恢复最近主会话；基础工具卡 | 会话列表、审批、提问卡片、工具分组等更丰富 |
+| 会话与交互 | 会话列表/搜索/重命名/归档、最近会话自动恢复、审批和提问卡、基础工具卡 | 更丰富，并包含更多工具分组、权限和会话管理能力 |
 | 代码关系 | 独立实现，不复用 DSH Go 源码 | AGPL-3.0；本项目未包含其代码 |
 
 详细对照、测试阶段说明和路线图见 [COMPARISON.md](COMPARISON.md)。
@@ -71,12 +79,17 @@ preload 桥：127.0.0.1 HTTP + WebSocket
 - `DSH` 使用官方 npm 包；`preload.mjs` 和 `dsh-lite-bridge` 是本项目自己的连接层，负责把 App 的请求交给 DSH，并把 DSH 事件送回界面。
 - 运行环境、Node、DSH 和 1.1 GB 左右的 rootfs 不放在 Git 仓库里，由构建脚本生成。
 
+### 覆盖安装时的增量运行时
+
+已装好 rootfs 的设备不会在覆盖安装 APK 时重新解包整个 Ubuntu。`engine/runtime-extras.tar` 只携带增量依赖（约 81 MB），首次启动新版本时由 `RuntimeInstaller.syncEngine()` 解进现有 rootfs，并写入 `var/lib/dsh-lite/runtime-extras-v1` 标记，只执行一次。它包含 GPU ICD 需要的系统库、Python 3.12 与标准库、npm 以及 PATH 中的 `node`/`npm`/`python3`/`rg` 符号链接。
+
 ## GPU 支持
 
-- 设备支持时，Husk 会向 Ubuntu 暴露 Mali（`/dev/mali0`）或 Adreno（`/dev/kgsl-3d0`）GPU 节点；运行环境包含 PanVK/Turnip 等 Vulkan 驱动，并通过 `/etc/husk/gpu-env` 配置驱动环境。
-- 因此，DSH 执行的无界面程序（例如图形或计算任务）可以调用手机 GPU。
-- 这里说的是**本地工具调用 GPU 做图形/计算加速**，不是在手机 GPU 上运行大模型；对话模型的推理仍然发送到用户配置的模型服务。
-- 当前测试版没有打包完整桌面 OpenGL/EGL 图形栈，也没有 Blender；GPU 路径受设备型号、驱动和内核限制，尚未完成全机型验证。
+- **CSF 新代 Mali GPU（默认启用，已实测通过）**：真机诊断显示 Husk 0.0.55 内嵌 DRM shim 只发旧版 JM 的 `KBASE_VERSION_CHECK`（`EPERM`），而新代 Mali 的 CSF ioctl 成功。因此默认使用 Linuxhub 的 Mesa 26.3.1 universal PanVK（`libvulkan_panfrost_newgen.so` + `libSPIRV-Tools.so` + `husk_panvk_newgen.json`，MIT）配合 `PANVK_KBASE_DRI3=false`，直连 `/dev/mali0` 的 kbase CSF UAPI，绕过 `/dev/dri/*`。
+- 真机实测：Mali-G1-Ultra MC12（arch v14）、Vulkan 1.4.363、`vkEnumeratePhysicalDevices` 返回 1 个设备、187 个扩展、`vkCreateDevice` 与 `vkQueueSubmit` / `vkQueueWaitIdle` 全部成功。
+- 引擎页提供「GPU 后端」恢复默认配置，以及「GPU 路径诊断」/「复制 GPU 诊断」复测入口。
+- 旧代 Mali（JM）、Adreno 或 ROM 直接拒绝 kbase ioctl 的设备仍无法使用 GPU；`/dev/dri/*` 节点的 `EPERM` 不影响上述 CSF 路径。
+- 当前没有打包完整桌面 OpenGL/EGL 图形栈，也没有 Blender；对话模型推理始终由用户配置的模型服务完成，不在手机 GPU 上运行。
 
 ## 从源码构建
 
@@ -114,7 +127,7 @@ gradle assembleDebug --no-daemon
 
 - 本地桥只监听 `127.0.0.1`，并使用每次启动生成的随机 token；它不是对外公开的服务。
 - 模型 API Key 和会话记录保存在 App 私有的运行环境目录中，不会随源码提交到仓库。
-- **当前对话默认使用 `danger-full-access` 权限**。这意味着智能体可以在本地 Linux 环境中执行命令、读写文件，测试版可能因此修改或删除数据。请只在可接受的测试设备上使用。
+- 新会话默认使用 `workspace-write` 权限，并在需要更大范围访问时请求审批；`danger-full-access` 需要在权限选择器中再次确认才会启用。升级前已有的会话会保留原权限，可以手动切换回更安全的档位。
 - 模型请求会发送到用户自己配置的模型服务；使用第三方 API 时，数据会按该服务的条款处理。
 - 项目尚未经过安全审计，不接受任何关于适销性或特定用途适用性的担保。
 
@@ -122,13 +135,15 @@ gradle assembleDebug --no-daemon
 
 当前测试版的主要缺口：
 
-- 没有完整的审批、提问和权限确认交互；
-- 没有完整会话列表、会话搜索、任意会话切换或对话备份恢复；
+- 审批和提问交互是基础版：还没有跨会话记住审批选择、完整的自动审查配置和审批过期后的后续流程；
+- 会话管理目前面向主会话；暂无附件备份、会话分享或并行对话视图；
 - 没有官方账号 OAuth/订阅登录；模型渠道的 headers、推理强度等界面还不完整；
+- `glob`/`grep` 对**工作区内**绝对路径已通过桥的 ripgrep shim 修复；工作区外的绝对路径仍受 Husk 路径视图限制；
+- Android 共享存储（`/sdcard`）受 FUSE uid 映射影响，`bash` 与 Host `write`/`edit` 工具的写入权限可能不一致；启动脚本会尽量对齐 `/sdcard/Download` 的属主，但仍受具体机型限制；
 - 没有远程主机、Ubuntu 目录共享、语音通话、图片/视频生成、手机操控、插件、主题、Live2D/3D 小屋等扩展；
-- 没有 Blender 或桌面环境；GPU 调用只覆盖设备支持的 Vulkan/无界面路径，未做全机型验证，也没有完整桌面图形栈；
+- 没有 Blender、桌面 OpenGL/EGL 图形栈、`vulkaninfo`/`glxinfo`/`clinfo`；GPU 走 CSF 新代 Mali 的 Vulkan 路径，旧代 Mali/Adreno 与 `/dev/dri` 路径仍不可用；
 - 工具卡还没有完整的图片、ANSI 颜色、工具分组折叠、`dsh-ui` 动态卡和完整 Markdown；
-- 还没有正式包名、正式签名、应用图标、自动更新和前台服务。
+- 还没有正式包名、正式签名、自动更新；后台保活仍受不同手机系统的省电策略影响，不能保证所有机型都不被回收。
 
 欢迎通过 GitHub Issues 反馈测试结果、兼容性问题和功能建议。当前阶段优先保证本地运行环境、对话和模型接入的稳定性。
 
@@ -153,6 +168,7 @@ COMPARISON.md                      与 DSH Go 的功能对比、测试阶段说�
 - **Husk**：Apache-2.0；
 - **Mochi Compose**：Apache-2.0；
 - **DSH Go**：AGPL-3.0，是一个独立项目；本项目没有包含、复制或修改其源代码。
+- **Mesa PanVK / Linuxhub GPU 资产**：MIT（随增量运行时打包，仅含用户态驱动库）。
 
 运行环境中还会包含 Ubuntu、Node.js 等组件，它们分别遵循自己的许可证。
 

@@ -171,6 +171,36 @@ class RuntimeInstaller(
         check(src.isFile) { "engine/services.conf 不存在" }
         paths.servicesConf.parentFile?.mkdirs()
         src.copyTo(paths.servicesConf, overwrite = true)
+
+        // 覆盖安装的增量运行时：已装好的 rootfs 不会重新解包，这里把新增的
+        // GPU 依赖库和 PATH 工具链补进现有 rootfs，只在标记不存在时执行一次。
+        // v2：加入 Linuxhub 的 Mesa 26.3.1 newgen PanVK（CSF Mali 支持）。
+        val extrasMarker = File(paths.rootfsDir, "var/lib/dsh-lite/runtime-extras-v2")
+        if (!extrasMarker.isFile) {
+            File(paths.rootfsDir, "var/lib/dsh-lite/runtime-extras-v1").delete()
+        }
+        if (!extrasMarker.isFile) {
+            val extrasTar = File(paths.engineDir, "runtime-extras.tar")
+            if (extrasTar.isFile) {
+                log("同步增量运行时依赖（GPU 库、python3、npm、rg）…")
+                val code = runProcess(
+                    command = listOf(
+                        "/system/bin/sh", "-c",
+                        "tar -xf '${extrasTar.absolutePath}' -C '${paths.rootfsDir.absolutePath}'",
+                    ),
+                    workingDir = paths.linuxDir,
+                    environment = mapOf("PATH" to "/system/bin:/system/xbin:/product/bin"),
+                    tag = "runtime-extras",
+                )
+                if (code == 0) {
+                    extrasMarker.parentFile?.mkdirs()
+                    extrasMarker.writeText("ok\n")
+                    log("增量运行时依赖已同步")
+                } else {
+                    log("增量运行时依赖同步失败（exit=$code），下次启动会重试")
+                }
+            }
+        }
     }
 
     private fun extractTar(

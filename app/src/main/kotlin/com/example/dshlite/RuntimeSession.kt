@@ -182,6 +182,26 @@ class RuntimeSession(
         return ProbeInfo.fromJson(o)
     }
 
+    fun fetchMemory(): EngineMemoryInfo? {
+        val r = ready ?: return null
+        val o = httpGetJson(r, "/v1/memory") ?: return null
+        return EngineMemoryInfo(
+            rssBytes = o.optLong("rssBytes", 0L),
+            peakRssBytes = o.optLong("peakRssBytes", 0L),
+            heapUsedBytes = o.optLong("heapUsedBytes", 0L),
+            heapTotalBytes = o.optLong("heapTotalBytes", 0L),
+            externalBytes = o.optLong("externalBytes", 0L),
+            maxHeapBytes = o.optLong("maxHeapBytes", 0L),
+            limitBytes = o.optLong("limitBytes", 0L),
+        )
+    }
+
+    /** 给 RuntimeController 的健康检查用；引擎活着但 DSH 卡死时返回 false。 */
+    fun healthOk(): Boolean {
+        val r = ready ?: return false
+        return metaOk(r)
+    }
+
     private fun metaOk(r: ReadyInfo): Boolean {
         val o = httpGetJson(r, "/v1/meta") ?: return false
         val bridge = o.optJSONObject("engine")?.optString("bridge")

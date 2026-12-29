@@ -12,6 +12,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
+import java.io.File
 import java.util.Date
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
@@ -28,6 +29,9 @@ object RuntimeController {
     @Volatile private var paths: RuntimePaths? = null
     @Volatile private var installer: RuntimeInstaller? = null
     @Volatile private var session: RuntimeSession? = null
+    @Volatile private var appContext: Context? = null
+    @Volatile private var healthFailures = 0
+    @Volatile private var lastHealthCheckAt = 0L
 
     fun attach(context: Context) {
         if (paths != null) return
@@ -36,10 +40,16 @@ object RuntimeController {
             val appContext = context.applicationContext
             val p = RuntimePaths(appContext)
             val s = RuntimeSession(p, ::log, scope)
+            this.appContext = appContext
             paths = p
             installer = RuntimeInstaller(appContext, p, ::log)
             session = s
-            _state.update { it.copy(installed = p.installed) }
+            _state.update {
+                it.copy(
+                    installed = p.installed,
+                    maxMemoryMb = readMaxMemoryMb(p),
+                )
+            }
         }
         runCatching {
             val info = context.packageManager.getPackageInfo(context.packageName, 0)
@@ -50,6 +60,8 @@ object RuntimeController {
                 while (isActive) {
                     delay(2500)
                     checkEngineRestart()
+                    checkEngineHealth()
+                    refreshMemory()
                 }
             }
         }
@@ -68,6 +80,7 @@ object RuntimeController {
         if (now.ready?.port == parsed.port && now.ready?.token == parsed.token) return
         val adopted = s.tryAdopt() ?: return
         val probe = s.fetchProbe()
+        healthFailures = 0
         _state.update {
             it.copy(
                 phase = Phase.RUNNING,
@@ -81,9 +94,40 @@ object RuntimeController {
         log("检测到新的引擎实例（端口 ${adopted.port}），已自动重连")
     }
 
+    /**
+     * 进程在并不代表 DSH 还能响应。每 12 秒访问一次 /v1/meta；
+     * 连续 4 次失败就自动重启引擎（大约 50 秒）。
+     */
+    private fun checkEngineHealth() {
+        val s = session ?: return
+        if (busy.get()) return
+        val now = _state.value
+        if (now.phase != Phase.RUNNING || now.ready == null) {
+            healthFailures = 0
+            return
+        }
+        val clock = System.currentTimeMillis()
+        if (clock - lastHealthCheckAt < HEALTH_CHECK_INTERVAL_MS) return
+        lastHealthCheckAt = clock
+        val ok = runCatching { s.healthOk() }.getOrDefault(false)
+        if (ok) {
+            healthFailures = 0
+            return
+        }
+        healthFailures += 1
+        log("引擎健康检查失败（${healthFailures}/$HEALTH_MAX_FAILURES）")
+        if (healthFailures >= HEALTH_MAX_FAILURES) {
+            healthFailures = 0
+            val ctx = appContext ?: return
+            log("引擎无响应，自动重启")
+            restart(ctx)
+        }
+    }
+
     fun refresh() {
         val p = paths ?: return
         if (!busy.compareAndSet(false, true)) return
+        _state.update { it.copy(maxMemoryMb = readMaxMemoryMb(p)) }
         scope.launch {
             try {
                 val installed = p.installed
@@ -393,4 +437,51 @@ object RuntimeController {
             it.copy(logs = if (next.size > 400) next.takeLast(400) else next)
         }
     }
+
+    /**
+     * 设置引擎最大内存（MB），0 表示不限制。立即写入 rootfs 内的配置文件，
+     * 下次启动/重启引擎时由 engine-start.sh 读取并设置 ulimit -v 与 V8 堆上限。
+     */
+    fun setMaxMemoryMb(context: Context, mb: Int) {
+        val value = if (mb == 0) 0 else mb.coerceIn(2048, 32768)
+        attach(context)
+        val p = paths ?: return
+        val file = File(p.rootfsDir, "root/.dsh/dsh-lite-max-memory-mb")
+        runCatching {
+            file.parentFile?.mkdirs()
+            file.writeText("$value\n")
+            log("引擎最大内存已设为 ${if (value == 0) "不限制" else "$value MB"}，重启引擎后生效")
+        }.onFailure {
+            log("保存内存限制失败：${it.message}")
+        }
+        _state.update { it.copy(maxMemoryMb = value) }
+    }
+
+    private fun readMaxMemoryMb(p: RuntimePaths): Int {
+        val file = File(p.rootfsDir, "root/.dsh/dsh-lite-max-memory-mb")
+        return runCatching {
+            file.takeIf { it.isFile }?.readText()?.trim()?.toIntOrNull()
+                ?.let { if (it == 0) 0 else it.coerceIn(2048, 32768) } ?: 0
+        }.getOrDefault(0)
+    }
+
+    private var lastMemoryCheckAt = 0L
+
+    private fun refreshMemory() {
+        val s = session ?: return
+        if (busy.get()) return
+        val now = _state.value
+        if (now.phase != Phase.RUNNING || now.ready == null) {
+            if (now.memory != null) _state.update { it.copy(memory = null) }
+            return
+        }
+        val clock = System.currentTimeMillis()
+        if (clock - lastMemoryCheckAt < 3000L) return
+        lastMemoryCheckAt = clock
+        val memory = runCatching { s.fetchMemory() }.getOrNull() ?: return
+        _state.update { it.copy(memory = memory) }
+    }
+
+    private const val HEALTH_CHECK_INTERVAL_MS = 12_000L
+    private const val HEALTH_MAX_FAILURES = 4
 }

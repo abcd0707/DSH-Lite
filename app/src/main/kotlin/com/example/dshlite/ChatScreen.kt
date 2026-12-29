@@ -2,6 +2,7 @@ package com.example.dshlite
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -20,13 +21,16 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -34,6 +38,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.flow.collect
 import ui.feice.mochi.basic.MochiButton
 import ui.feice.mochi.basic.MochiButtonStyle
 import ui.feice.mochi.basic.MochiChip
@@ -48,6 +53,7 @@ fun ChatScreen(
     onOpenSettings: () -> Unit,
     onOpenModelChannels: () -> Unit,
     onOpenEngine: () -> Unit,
+    onOpenSessions: () -> Unit,
 ) {
     val context = LocalContext.current.applicationContext
     val runtime by RuntimeController.state.collectAsState()
@@ -56,6 +62,10 @@ fun ChatScreen(
     val listState = rememberLazyListState()
     var input by remember { mutableStateOf("") }
     var showPicker by remember { mutableStateOf(false) }
+    var showPermissionPicker by remember { mutableStateOf(false) }
+    // 用户上滑查看历史时暂停自动跟随，避免模型流式输出把视野一直拽回底部。
+    var stickToBottom by remember { mutableStateOf(true) }
+    var lastFirstIndex by remember { mutableIntStateOf(0) }
     val canChat = ready != null && chat.connected && chat.modelReady == true
     val inputPlaceholder = when {
         ready == null -> "引擎启动后开始对话"
@@ -69,8 +79,16 @@ fun ChatScreen(
     LaunchedEffect(ready?.port, ready?.token) {
         if (ready == null) ChatController.engineUnavailable() else ChatController.attach(ready)
     }
+    LaunchedEffect(listState) {
+        snapshotFlow { listState.firstVisibleItemIndex }.collect { index ->
+            // 程序自动跟随只会向下（index 增大）；index 变小说明用户向上滚动。
+            if (index < lastFirstIndex) stickToBottom = false
+            lastFirstIndex = index
+            if (!listState.canScrollForward) stickToBottom = true
+        }
+    }
     LaunchedEffect(chat.messages) {
-        if (chat.messages.isNotEmpty()) {
+        if (stickToBottom && chat.messages.isNotEmpty()) {
             runCatching { listState.scrollToItem(chat.messages.lastIndex) }
         }
     }
@@ -102,6 +120,12 @@ fun ChatScreen(
                     style = MochiButtonStyle.Text,
                 ) {
                     MochiText("新对话")
+                }
+                MochiButton(
+                    onClick = onOpenSessions,
+                    style = MochiButtonStyle.Text,
+                ) {
+                    MochiText("历史")
                 }
                 MochiButton(
                     onClick = onOpenSettings,
@@ -145,6 +169,19 @@ fun ChatScreen(
                 }
             }
 
+            chat.interactions.firstOrNull()?.let { interaction ->
+                InteractionCard(
+                    interaction = interaction,
+                    remaining = chat.interactions.size - 1,
+                    onApproval = { allow ->
+                        ChatController.answerApproval(interaction.id, allow)
+                    },
+                    onQuestion = { answers ->
+                        ChatController.answerQuestion(interaction.id, answers)
+                    },
+                )
+            }
+
             ChatComposer(
                 input = input,
                 onInputChange = { input = it },
@@ -154,6 +191,7 @@ fun ChatScreen(
                 placeholder = inputPlaceholder,
                 onOpenModelPicker = { showPicker = true },
                 onOpenModelChannels = onOpenModelChannels,
+                onOpenPermissionPicker = { showPermissionPicker = true },
                 onSend = {
                     val text = input.trim()
                     if (text.isNotEmpty() && ChatController.send(text)) input = ""
@@ -180,6 +218,14 @@ fun ChatScreen(
             onDismiss = { showPicker = false },
         )
     }
+    if (showPermissionPicker && chat.permissionCatalog != null) {
+        PermissionPickerSheet(
+            catalog = chat.permissionCatalog!!,
+            current = chat.permissionPreset,
+            onSelect = { ChatController.setPermission(it) },
+            onDismiss = { showPermissionPicker = false },
+        )
+    }
 }
 
 @Composable
@@ -192,6 +238,7 @@ private fun ChatComposer(
     placeholder: String,
     onOpenModelPicker: () -> Unit,
     onOpenModelChannels: () -> Unit,
+    onOpenPermissionPicker: () -> Unit,
     onSend: () -> Unit,
     onStop: () -> Unit,
     onReconnect: () -> Unit,
@@ -277,6 +324,16 @@ private fun ChatComposer(
                 ) {
                     MochiText("配置模型")
                 }
+            }
+            if (chat.permissionCatalog != null) {
+                val current = chat.permissionPreset
+                val option = chat.permissionCatalog!!.options.firstOrNull { it.value == current }
+                MochiChip(
+                    label = "权限：" + permissionLabel(current, option?.name),
+                    selected = false,
+                    onClick = onOpenPermissionPicker,
+                    enabled = chat.connected && chat.sessionId != null,
+                )
             }
         }
 

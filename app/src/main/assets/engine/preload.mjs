@@ -10,11 +10,15 @@ const RUN_DIR = '/run/app';
 const READY = `${RUN_DIR}/ready.json`;
 const HEARTBEAT = `${RUN_DIR}/heartbeat`;
 const API = 1;
-const BRIDGE = 'm2.2-0.1.0';
+const BRIDGE = 'm2.3-0.1.0';
 const DSH_PKG = '/opt/dsh/node_modules/@deepseek-ai/dsh/package.json';
 const START_TIMEOUT_MS = 100_000;
 const PI_AI_NS = 'llm-pi-ai';
 const sessionCreateRequests = new Map();
+const interactionSockets = new Map();
+const pendingInteractions = new Map();
+let interactionSequence = 0;
+const INTERACTION_TIMEOUT_MS = 10 * 60 * 1000;
 const DEEPSEEK_ROUTE = 'deepseek-official';
 const DEEPSEEK_KEY_REF = 'DEEPSEEK_API_KEY';
 const PROVIDER_PROTOCOLS = [
@@ -130,6 +134,58 @@ function probe() {
   };
 }
 
+function memorySnapshot() {
+  const result = {
+    rssBytes: 0,
+    heapUsedBytes: 0,
+    heapTotalBytes: 0,
+    externalBytes: 0,
+    arrayBuffersBytes: 0,
+    maxHeapBytes: 0,
+    limitBytes: 0,
+    source: 'node',
+  };
+  try {
+    const mem = process.memoryUsage();
+    result.rssBytes = mem.rss;
+    result.heapUsedBytes = mem.heapUsed;
+    result.heapTotalBytes = mem.heapTotal;
+    result.externalBytes = mem.external;
+    result.arrayBuffersBytes = mem.arrayBuffers || 0;
+    const limits = process.resourceUsage ? null : null;
+    void limits;
+    try {
+      // Node 24 exposes the current V8 heap limit via v8.getHeapStatistics().
+      const v8 = requireFromDsh('node:v8');
+      const stats = v8.getHeapStatistics();
+      result.maxHeapBytes = stats.heap_size_limit || 0;
+    } catch {
+      // ignore
+    }
+  } catch {
+    // ignore
+  }
+  try {
+    // /proc/self/status 的 VmRSS 是内核视角的本进程常驻内存（包含原生库）。
+    const status = fs.readFileSync('/proc/self/status', 'utf8');
+    const vmRss = status.match(/^VmRSS:\s+(\d+)\s+kB/m);
+    if (vmRss) result.rssBytes = Number(vmRss[1]) * 1024;
+    const vmHwm = status.match(/^VmHWM:\s+(\d+)\s+kB/m);
+    if (vmHwm) result.peakRssBytes = Number(vmHwm[1]) * 1024;
+  } catch {
+    // ignore
+  }
+  try {
+    const raw = fs.readFileSync('/proc/self/limits', 'utf8');
+    const as = raw.match(/^Max address space\s+(\S+)/m);
+    if (as && as[1] !== 'unlimited') result.limitBytes = Number(as[1]);
+    else result.limitBytes = 0;
+  } catch {
+    // ignore
+  }
+  return result;
+}
+
 function send(res, status, body) {
   const text = JSON.stringify(body);
   res.writeHead(status, {
@@ -159,16 +215,6 @@ function readJsonBody(req) {
     });
     req.on('error', reject);
   });
-}
-
-async function ensureFullAccess(bridge, sessionId) {
-  if (!bridge.permissionPresets) return null;
-  try {
-    return await bridge.permissionPresets.setPreset({ sessionId, preset: 'danger-full-access' });
-  } catch (error) {
-    log(`设置会话权限失败（${sessionId}）：${error?.message || error}`);
-    return null;
-  }
 }
 
 function slugifyProvider(text) {
@@ -476,6 +522,24 @@ function mapDurableEvent(ws, event) {
         time: event.time ?? null,
       });
       return;
+    case 'permission/preset':
+      sendWs(ws, {
+        type: 'permission.changed',
+        preset: data.preset ?? null,
+        seq: event.seq ?? null,
+        time: event.time ?? null,
+      });
+      return;
+    case 'session/title':
+      if (typeof data.title === 'string' && data.title) {
+        sendWs(ws, {
+          type: 'session.title',
+          title: data.title,
+          seq: event.seq ?? null,
+          time: event.time ?? null,
+        });
+      }
+      return;
     default:
       // system/developer/request/compaction 等事件不直接进入聊天 UI。
       return;
@@ -523,6 +587,17 @@ function handleFollowFrame(ws, frame) {
   if (!frame || typeof frame !== 'object') return;
   if (frame.type === 'snapshot') {
     sendWs(ws, { type: 'snapshot.started' });
+    const values = frame.projections?.values;
+    if (values && typeof values === 'object') {
+      const permission = values.permissions?.currentValue;
+      if (typeof permission === 'string' && permission) {
+        sendWs(ws, { type: 'permission.changed', preset: permission });
+      }
+      const title = values.title?.title;
+      if (typeof title === 'string' && title) {
+        sendWs(ws, { type: 'session.title', title });
+      }
+    }
     for (const record of frame.records || []) {
       if (record?.type === 'event') mapDurableEvent(ws, record.event);
     }
@@ -538,6 +613,91 @@ function handleFollowFrame(ws, frame) {
   }
 }
 
+function addInteractionSocket(sessionId, ws) {
+  let sockets = interactionSockets.get(sessionId);
+  if (!sockets) {
+    sockets = new Set();
+    interactionSockets.set(sessionId, sockets);
+  }
+  sockets.add(ws);
+}
+
+function removeInteractionSocket(sessionId, ws) {
+  const sockets = interactionSockets.get(sessionId);
+  if (!sockets) return;
+  sockets.delete(ws);
+  if (sockets.size === 0) interactionSockets.delete(sessionId);
+}
+
+function emitInteraction(sessionId, payload) {
+  const sockets = interactionSockets.get(sessionId);
+  if (!sockets) return 0;
+  let delivered = 0;
+  for (const socket of [...sockets]) {
+    if (socket.readyState === 1) {
+      sendWs(socket, payload);
+      delivered += 1;
+    }
+  }
+  return delivered;
+}
+
+/**
+ * 把一个来自 DSH 的审批/提问请求送到当前会话的 App WebSocket，并等待用户回答。
+ * 返回 null 表示没有客户端应答（由 DSH 的 next() 继续走失败关闭路径）。
+ */
+function askInteraction(kind, sessionId, payload, signal) {
+  if (!sessionId) return Promise.resolve(null);
+  const sockets = interactionSockets.get(sessionId);
+  if (!sockets || sockets.size === 0) return Promise.resolve(null);
+  const id = `interaction-${++interactionSequence}`;
+  return new Promise((resolve) => {
+    let finished = false;
+    let timer = null;
+    const finish = (value) => {
+      if (finished) return;
+      finished = true;
+      if (timer) clearTimeout(timer);
+      if (signal) {
+        try {
+          signal.removeEventListener('abort', onAbort);
+        } catch {
+          // ignore
+        }
+      }
+      pendingInteractions.delete(id);
+      emitInteraction(sessionId, { type: 'interaction.cancelled', id });
+      resolve(value);
+    };
+    const onAbort = () => finish(null);
+    const entry = {
+      id,
+      kind,
+      sessionId,
+      frame: {
+        type: 'interaction.request',
+        id,
+        kind,
+        sessionId,
+        ...payload,
+      },
+      finish,
+    };
+    pendingInteractions.set(id, entry);
+    if (signal) {
+      if (signal.aborted) {
+        finish(null);
+        return;
+      }
+      signal.addEventListener('abort', onAbort, { once: true });
+    }
+    timer = setTimeout(() => finish(null), INTERACTION_TIMEOUT_MS);
+    if (emitInteraction(sessionId, entry.frame) === 0) finish(null);
+  });
+}
+
+globalThis.__dshLiteAskInteraction = askInteraction;
+
 async function handleEventSocket(ws, sessionId) {
   const bridge = getBridge();
   if (!bridge) {
@@ -547,9 +707,16 @@ async function handleEventSocket(ws, sessionId) {
   }
 
   const controller = new AbortController();
-  ws.on('close', () => controller.abort());
+  ws.on('close', () => {
+    controller.abort();
+    removeInteractionSocket(sessionId, ws);
+  });
   ws.on('error', () => controller.abort());
+  addInteractionSocket(sessionId, ws);
   sendWs(ws, { type: 'connected', sessionId });
+  for (const pending of pendingInteractions.values()) {
+    if (pending.sessionId === sessionId) sendWs(ws, pending.frame);
+  }
 
   try {
     const frames = await bridge.sessionController.follow(
@@ -599,6 +766,10 @@ async function handleHttp(req, res) {
   }
   if (req.method === 'GET' && pathname === '/v1/probe') {
     send(res, 200, probe());
+    return;
+  }
+  if (req.method === 'GET' && pathname === '/v1/memory') {
+    send(res, 200, memorySnapshot());
     return;
   }
 
@@ -785,6 +956,20 @@ async function handleHttp(req, res) {
     return;
   }
 
+  if (pathname === '/v1/permissions' && req.method === 'GET') {
+    const bridge = getBridge();
+    if (!bridge) {
+      send(res, 503, { error: 'bridge_not_ready' });
+      return;
+    }
+    if (!bridge.permissionPresets) {
+      send(res, 503, { error: 'permission_presets_unavailable' });
+      return;
+    }
+    send(res, 200, bridge.permissionPresets.catalog());
+    return;
+  }
+
   if (pathname === '/v1/default-model') {
     const bridge = getBridge();
     if (!bridge?.agentDefaultModel) {
@@ -885,6 +1070,85 @@ async function handleHttp(req, res) {
     return;
   }
 
+  const sessionPermissionMatch = pathname.match(/^\/v1\/sessions\/([^/]+)\/permission$/);
+  if (sessionPermissionMatch) {
+    const bridge = getBridge();
+    if (!bridge) {
+      send(res, 503, { error: 'bridge_not_ready' });
+      return;
+    }
+    const sessionId = decodeURIComponent(sessionPermissionMatch[1]);
+    if (req.method === 'GET') {
+      const result = await bridge.sessionController.projections(
+        { sessionId },
+        AbortSignal.timeout(10000),
+      );
+      const values = result && typeof result === 'object' && result.values && typeof result.values === 'object'
+        ? result.values
+        : {};
+      const currentValue = values.permissions?.currentValue ?? null;
+      send(res, 200, {
+        currentValue,
+        catalog: bridge.permissionPresets ? bridge.permissionPresets.catalog() : null,
+      });
+      return;
+    }
+    if (req.method === 'POST') {
+      if (!bridge.permissionPresets) {
+        send(res, 503, { error: 'permission_presets_unavailable' });
+        return;
+      }
+      const body = await readJsonBody(req);
+      const preset = typeof body.preset === 'string' && body.preset ? body.preset : '';
+      if (!preset) {
+        send(res, 400, { error: 'missing_preset', message: '缺少 preset' });
+        return;
+      }
+      const result = await bridge.permissionPresets.setPreset({ sessionId, preset });
+      send(res, 200, result);
+      return;
+    }
+    send(res, 405, { error: 'method_not_allowed' });
+    return;
+  }
+
+  const interactionMatch = pathname.match(/^\/v1\/sessions\/([^/]+)\/interaction$/);
+  if (interactionMatch) {
+    if (req.method !== 'POST') {
+      send(res, 405, { error: 'method_not_allowed' });
+      return;
+    }
+    const sessionId = decodeURIComponent(interactionMatch[1]);
+    const body = await readJsonBody(req);
+    const requestId = typeof body.requestId === 'string' ? body.requestId : '';
+    const pending = pendingInteractions.get(requestId);
+    if (!pending || pending.sessionId !== sessionId) {
+      send(res, 404, { error: 'interaction_not_found', message: '该审批或提问已结束' });
+      return;
+    }
+    if (pending.kind === 'approval') {
+      const outcome = body.outcome;
+      if (!['allowed-once', 'rejected', 'cancelled'].includes(outcome)) {
+        send(res, 400, { error: 'invalid_outcome', message: '审批结果无效' });
+        return;
+      }
+      pending.finish({ outcome });
+      send(res, 200, { ok: true });
+      return;
+    }
+    if (pending.kind === 'question') {
+      if (!Array.isArray(body.answers)) {
+        send(res, 400, { error: 'invalid_answers', message: '缺少回答内容' });
+        return;
+      }
+      pending.finish({ answers: body.answers });
+      send(res, 200, { ok: true });
+      return;
+    }
+    send(res, 400, { error: 'unsupported_interaction' });
+    return;
+  }
+
   if (pathname === '/v1/sessions') {
     const bridge = getBridge();
     if (!bridge) {
@@ -893,7 +1157,8 @@ async function handleHttp(req, res) {
     }
     if (req.method === 'GET') {
       const result = await bridge.sessionController.list({}, AbortSignal.timeout(10000));
-      send(res, 200, result);
+      const archivedSessionIds = bridge.workspaceRegistry?.archivedSessionIds ?? [];
+      send(res, 200, { ...result, archivedSessionIds });
       return;
     }
     if (req.method === 'POST') {
@@ -926,7 +1191,6 @@ async function handleHttp(req, res) {
       const work = (async () => {
         const result = await bridge.sessionController.create(request);
         const sessionId = result.sessionId;
-        const permission = await ensureFullAccess(bridge, sessionId);
         let selected = null;
         if (provider && model) {
           const selection = await bridge.sessionController.selectModel({
@@ -937,7 +1201,7 @@ async function handleHttp(req, res) {
           });
           selected = selection.selected ?? null;
         }
-        return { ...result, permission, selected };
+        return { ...result, selected };
       })();
       if (createKey) {
         sessionCreateRequests.set(createKey, work);
@@ -958,7 +1222,74 @@ async function handleHttp(req, res) {
     return;
   }
 
-  const sessionMatch = pathname.match(/^\/v1\/sessions\/([^/]+)\/(prompt|cancel|permission)$/);
+  if (pathname === '/v1/sessions/search' && req.method === 'GET') {
+    const bridge = getBridge();
+    if (!bridge) {
+      send(res, 503, { error: 'bridge_not_ready' });
+      return;
+    }
+    const query = (url.searchParams.get('q') || '').trim();
+    if (!query) {
+      send(res, 400, { error: 'empty_query', message: '搜索内容不能为空' });
+      return;
+    }
+    const result = await bridge.sessionController.search({ query }, AbortSignal.timeout(15000));
+    send(res, 200, result);
+    return;
+  }
+
+  const sessionRenameMatch = pathname.match(/^\/v1\/sessions\/([^/]+)\/rename$/);
+  if (sessionRenameMatch) {
+    if (req.method !== 'POST') {
+      send(res, 405, { error: 'method_not_allowed' });
+      return;
+    }
+    const bridge = getBridge();
+    if (!bridge) {
+      send(res, 503, { error: 'bridge_not_ready' });
+      return;
+    }
+    const sessionId = decodeURIComponent(sessionRenameMatch[1]);
+    const body = await readJsonBody(req);
+    const title = typeof body.title === 'string' ? body.title.trim() : '';
+    if (!title) {
+      send(res, 400, { error: 'empty_title', message: '标题不能为空' });
+      return;
+    }
+    const result = await bridge.sessionController.rename({ sessionId, title });
+    send(res, 200, result);
+    return;
+  }
+
+  const sessionArchiveMatch = pathname.match(/^\/v1\/sessions\/([^/]+)\/(archive|unarchive)$/);
+  if (sessionArchiveMatch) {
+    if (req.method !== 'POST') {
+      send(res, 405, { error: 'method_not_allowed' });
+      return;
+    }
+    const bridge = getBridge();
+    if (!bridge) {
+      send(res, 503, { error: 'bridge_not_ready' });
+      return;
+    }
+    if (!bridge.workspaceController) {
+      send(res, 503, { error: 'workspace_controller_unavailable', message: '当前引擎没有工作区归档服务' });
+      return;
+    }
+    const sessionId = decodeURIComponent(sessionArchiveMatch[1]);
+    const action = sessionArchiveMatch[2];
+    const body = await readJsonBody(req);
+    const result = action === 'archive'
+      ? await bridge.workspaceController.archiveSession({
+        sessionId,
+        ...(body.stopActivity === false ? {} : { stopActivity: true }),
+      })
+      : await bridge.workspaceController.unarchiveSession({ sessionId });
+    send(res, 200, result);
+    return;
+  }
+
+  const sessionMatch = pathname.match(/^\/v1\/sessions\/([^/]+)\/(prompt|cancel)$/);
   if (sessionMatch) {
     const bridge = getBridge();
     if (!bridge) {
@@ -1000,16 +1331,6 @@ async function handleHttp(req, res) {
       return;
     }
 
-    if (action === 'permission') {
-      if (!bridge.permissionPresets) {
-        send(res, 503, { error: 'bridge_not_ready' });
-        return;
-      }
-      const preset = typeof body.preset === 'string' && body.preset ? body.preset : 'danger-full-access';
-      const result = await bridge.permissionPresets.setPreset({ sessionId, preset });
-      send(res, 200, result);
-      return;
-    }
   }
 
   send(res, 404, { error: 'not_found' });

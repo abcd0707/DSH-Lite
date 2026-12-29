@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Soft cyan halo behind the mark. -->
+    <path
+        android:fillColor="#225EEAD4"
+        android:pathData="M54,20 A34,34 0,1 1,53.9 20 Z" />
+
+    <!-- Rounded chat bubble with a lower-left tail. -->
+    <path
+        android:fillColor="#FFF8FDFE"
+        android:pathData="M44,30 L70,30 C77.732,30 84,36.268 84,44 L84,59 C84,66.732 77.732,73 70,73 L48,73 L37,82 L39,73 L38,73 C31.373,73 26,67.627 26,61 L26,44 C26,36.268 31.373,30 38,30 Z" />
+
+    <!-- Terminal prompt. -->
+    <path
+        android:fillColor="@android:color/transparent"
+        android:pathData="M40,46 L48,53 L40,60"
+        android:strokeColor="#0A2738"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="4.2" />
+    <path
+        android:fillColor="@android:color/transparent"
+        android:pathData="M54,60 L67,60"
+        android:strokeColor="#0A2738"
+        android:strokeLineCap="round"
+        android:strokeWidth="4.2" />
+
+    <!-- A small spark to suggest the agent's "lite" magic. -->
+    <path
+        android:fillColor="#FF7FE7DA"
+        android:pathData="M82,30 L84.2,36.2 L90.5,38.4 L84.2,40.6 L82,46.8 L79.8,40.6 L73.5,38.4 L79.8,36.2 Z" />
+</vector>

@@ -87,6 +87,7 @@ object ChatController {
                     connected = false,
                     error = null,
                     retryStatus = null,
+                    interactions = emptyList(),
                 )
             }
             startConnect(ready, createNew = false)
@@ -139,9 +140,117 @@ object ChatController {
                 connected = false,
                 error = null,
                 selection = nextSelection,
+                sessionId = null,
+                sessionTitle = null,
+                permissionPreset = null,
+                interactions = emptyList(),
             )
         }
         startConnect(ready, createNew = true)
+    }
+
+    /** 从会话列表切换到另一个已有会话。当前回复未结束时拒绝，避免丢事件。 */
+    fun openSession(target: String) {
+        val ready = currentReady ?: return
+        if (target == sessionId) return
+        if (_state.value.running) {
+            _state.update { it.copy(error = "请先停止当前回复再切换会话") }
+            return
+        }
+        cancelAutoReconnect()
+        closeWs()
+        synchronized(lock) {
+            sessionId = target
+            createRequestId = null
+        }
+        _state.update {
+            it.copy(
+                messages = emptyList(),
+                running = false,
+                connected = false,
+                error = null,
+                retryStatus = null,
+                sessionId = target,
+                sessionTitle = null,
+                permissionPreset = null,
+                interactions = emptyList(),
+            )
+        }
+        startConnect(ready, createNew = false)
+    }
+
+    /** 切换当前会话的权限档位；完全权限只作为显式选择，不再默认写入。 */
+    fun setPermission(preset: String) {
+        val ready = currentReady ?: return
+        val sid = sessionId ?: return
+        if (preset.isBlank()) return
+        scope.launch {
+            try {
+                val response = request(
+                    ready,
+                    "POST",
+                    "/v1/sessions/${URLEncoder.encode(sid, "UTF-8")}/permission",
+                    JSONObject().put("preset", preset),
+                )
+                if (response.code == 200) {
+                    val current = response.json?.optString("currentValue")
+                        ?.takeIf { it.isNotBlank() && it != "null" } ?: preset
+                    _state.update { it.copy(permissionPreset = current, error = null) }
+                } else {
+                    _state.update { it.copy(error = response.message()) }
+                }
+            } catch (t: Throwable) {
+                _state.update { it.copy(error = "切换权限失败：${t.message ?: t.javaClass.simpleName}") }
+            }
+        }
+    }
+
+    fun answerApproval(interactionId: String, allow: Boolean) {
+        submitInteraction(
+            interactionId,
+            JSONObject().put("outcome", if (allow) "allowed-once" else "rejected"),
+        )
+    }
+
+    fun answerQuestion(interactionId: String, answers: List<QuestionAnswer>) {
+        val array = JSONArray()
+        for (answer in answers) {
+            val item = JSONObject()
+                .put("id", answer.id)
+                .put("selected", JSONArray(answer.selected))
+            if (!answer.custom.isNullOrBlank()) item.put("custom", answer.custom)
+            array.put(item)
+        }
+        submitInteraction(interactionId, JSONObject().put("answers", array))
+    }
+
+    private fun submitInteraction(interactionId: String, fields: JSONObject) {
+        val ready = currentReady ?: return
+        val sid = sessionId ?: return
+        scope.launch {
+            try {
+                val body = JSONObject().put("requestId", interactionId)
+                val keys = fields.keys()
+                while (keys.hasNext()) {
+                    val key = keys.next()
+                    body.put(key, fields.get(key))
+                }
+                val response = request(
+                    ready,
+                    "POST",
+                    "/v1/sessions/${URLEncoder.encode(sid, "UTF-8")}/interaction",
+                    body,
+                )
+                if (response.code == 200) {
+                    removeInteraction(interactionId)
+                } else {
+                    if (response.code == 404) removeInteraction(interactionId)
+                    _state.update { it.copy(error = response.message()) }
+                }
+            } catch (t: Throwable) {
+                _state.update { it.copy(error = "提交失败：${t.message ?: t.javaClass.simpleName}") }
+            }
+        }
     }
 
     /** 返回 true 表示请求已发出；用户消息通过 WebSocket 事件回来。 */
@@ -222,6 +331,7 @@ object ChatController {
                 connected = if (error != null) false else s.connected,
                 error = error,
                 retryStatus = null,
+                interactions = emptyList(),
             )
         }
     }
@@ -235,6 +345,7 @@ object ChatController {
                 connected = false,
                 error = message,
                 retryStatus = null,
+                interactions = emptyList(),
             )
         }
         if (autoReconnect) scheduleAutoReconnect()
@@ -348,6 +459,10 @@ object ChatController {
                     running = false,
                     connected = false,
                     error = null,
+                    sessionId = null,
+                    sessionTitle = null,
+                    permissionPreset = null,
+                    interactions = emptyList(),
                 )
             }
         } else {
@@ -367,6 +482,15 @@ object ChatController {
                 }
                 if (selected == null) return@launch
 
+                runCatching { fetchPermissionCatalog(ready) }.getOrNull()?.let { permissionCatalog ->
+                    _state.update {
+                        it.copy(
+                            permissionCatalog = permissionCatalog,
+                            permissionPreset = it.permissionPreset ?: permissionCatalog.defaultPreset,
+                        )
+                    }
+                }
+
                 // 重新打开 App 时，DSH 里已经有上次对话；默认恢复最近的非空主会话。
                 // createNew=true 只用于用户明确点“新对话”的时候。
                 if (!createNew) {
@@ -376,6 +500,15 @@ object ChatController {
                 val sid = sessionId ?: createSession(ready, selected)
                 if (!coroutineContext.isActive) return@launch
                 synchronized(lock) { sessionId = sid }
+                _state.update { it.copy(sessionId = sid) }
+                runCatching { fetchSessionPermission(ready, sid) }.getOrNull()?.let { permission ->
+                    _state.update {
+                        it.copy(
+                            permissionCatalog = permission.catalog ?: it.permissionCatalog,
+                            permissionPreset = permission.current ?: it.permissionPreset,
+                        )
+                    }
+                }
                 connectWs(ready, sid)
             } catch (t: Throwable) {
                 if (coroutineContext.isActive) {
@@ -398,6 +531,52 @@ object ChatController {
         }
         if (response.code != 200) throw IllegalStateException(response.message())
         return ModelCatalog.parse(response.json ?: JSONObject())
+    }
+
+    private data class PermissionState(
+        val current: String?,
+        val catalog: PermissionCatalog?,
+    )
+
+    private fun parsePermissionCatalog(o: JSONObject): PermissionCatalog {
+        val options = mutableListOf<PermissionOption>()
+        val array = o.optJSONArray("options")
+        if (array != null) {
+            for (i in 0 until array.length()) {
+                val item = array.optJSONObject(i) ?: continue
+                val value = item.optString("value").trim()
+                if (value.isEmpty()) continue
+                options += PermissionOption(
+                    value = value,
+                    name = item.optString("name").takeIf { it.isNotBlank() } ?: value,
+                    description = item.optString("description").takeIf { it.isNotBlank() && it != "null" },
+                )
+            }
+        }
+        return PermissionCatalog(
+            options = options,
+            defaultPreset = o.optString("defaultPreset").takeIf { it.isNotBlank() && it != "null" },
+        )
+    }
+
+    private fun fetchPermissionCatalog(ready: ReadyInfo): PermissionCatalog? {
+        val response = request(ready, "GET", "/v1/permissions", null)
+        if (response.code != 200) return null
+        return response.json?.let { parsePermissionCatalog(it) }
+    }
+
+    private fun fetchSessionPermission(ready: ReadyInfo, sid: String): PermissionState? {
+        val response = request(
+            ready,
+            "GET",
+            "/v1/sessions/${URLEncoder.encode(sid, "UTF-8")}/permission",
+            null,
+        )
+        if (response.code != 200) return null
+        val current = response.json?.optString("currentValue")
+            ?.takeIf { it.isNotBlank() && it != "null" }
+        val catalog = response.json?.optJSONObject("catalog")?.let { parsePermissionCatalog(it) }
+        return PermissionState(current, catalog)
     }
 
     private data class SessionBrief(
@@ -430,11 +609,20 @@ object ChatController {
         val response = request(ready, "GET", "/v1/sessions", null)
         if (response.code != 200) throw IllegalStateException(response.message())
         val array = response.json?.optJSONArray("items") ?: return emptyList()
+        val archived = mutableSetOf<String>()
+        val archivedArray = response.json?.optJSONArray("archivedSessionIds")
+        if (archivedArray != null) {
+            for (i in 0 until archivedArray.length()) {
+                val id = archivedArray.optString(i)
+                if (id.isNotBlank()) archived += id
+            }
+        }
         val result = mutableListOf<SessionBrief>()
         for (i in 0 until array.length()) {
             val item = array.optJSONObject(i) ?: continue
             val id = item.optString("sessionId").ifBlank { item.optString("id") }
             if (id.isBlank()) continue
+            if (id in archived) continue
             result += SessionBrief(
                 id = id,
                 blank = item.optBoolean("blank", false),
@@ -538,7 +726,15 @@ object ChatController {
             return
         }
         when (obj.optString("type")) {
-            "connected" -> _state.update { it.copy(error = null) }
+            "connected" -> {
+                val sid = obj.optString("sessionId")
+                _state.update {
+                    it.copy(
+                        error = null,
+                        sessionId = sid.takeIf { value -> value.isNotBlank() } ?: it.sessionId,
+                    )
+                }
+            }
             "snapshot.started" -> _state.update {
                 it.copy(
                     messages = emptyList(),
@@ -563,7 +759,12 @@ object ChatController {
                             else -> item
                         }
                     }
-                s.copy(messages = cleaned, running = false, retryStatus = null)
+                s.copy(
+                    messages = cleaned,
+                    running = false,
+                    retryStatus = null,
+                    interactions = emptyList(),
+                )
             }
             "user.message" -> {
                 val textValue = obj.optString("text")
@@ -658,6 +859,23 @@ object ChatController {
                 }
                 _state.update { it.copy(retryStatus = text) }
             }
+            "permission.changed" -> {
+                val preset = obj.optString("preset")
+                if (preset.isNotBlank()) {
+                    _state.update { it.copy(permissionPreset = preset) }
+                }
+            }
+            "session.title" -> {
+                val title = obj.optString("title")
+                if (title.isNotBlank()) {
+                    _state.update { it.copy(sessionTitle = title) }
+                }
+            }
+            "interaction.request" -> handleInteractionRequest(obj)
+            "interaction.cancelled" -> {
+                val id = obj.optString("id")
+                if (id.isNotBlank()) removeInteraction(id)
+            }
             "error" -> {
                 val message = obj.optString("message")
                 _state.update { it.copy(retryStatus = null) }
@@ -668,6 +886,97 @@ object ChatController {
 
     private fun append(item: ChatItem) {
         _state.update { it.copy(messages = it.messages + item) }
+    }
+
+    private fun handleInteractionRequest(obj: JSONObject) {
+        val id = obj.optString("id")
+        if (id.isBlank()) return
+        val session = obj.optString("sessionId")
+        if (session.isNotBlank() && sessionId != null && session != sessionId) return
+        val interaction = when (obj.optString("kind")) {
+            "approval" -> {
+                val toolName = obj.optString("toolName").takeIf { it.isNotBlank() && it != "null" } ?: "工具"
+                val display = localizedText(obj.optJSONObject("displayReason"))
+                val reason = obj.optString("reason").takeIf { it.isNotBlank() && it != "null" }
+                val title = display ?: reason ?: "工具 $toolName 请求执行权限"
+                val detail = if (!display.isNullOrBlank() && reason != null && reason != display) reason else null
+                ChatInteraction.Approval(
+                    id = id,
+                    toolName = toolName,
+                    callId = obj.optString("callId").takeIf { it.isNotBlank() && it != "null" },
+                    title = title,
+                    detail = detail,
+                )
+            }
+            "question" -> {
+                val questions = mutableListOf<QuestionItem>()
+                val array = obj.optJSONArray("questions")
+                if (array != null) {
+                    for (i in 0 until array.length()) {
+                        val q = array.optJSONObject(i) ?: continue
+                        val qid = q.optString("id")
+                        if (qid.isBlank()) continue
+                        val options = mutableListOf<QuestionOption>()
+                        val optionArray = q.optJSONArray("options")
+                        if (optionArray != null) {
+                            for (j in 0 until optionArray.length()) {
+                                val option = optionArray.optJSONObject(j) ?: continue
+                                val label = option.optString("label")
+                                if (label.isBlank()) continue
+                                options += QuestionOption(
+                                    label = label,
+                                    description = option.optString("description")
+                                        .takeIf { it.isNotBlank() && it != "null" },
+                                )
+                            }
+                        }
+                        questions += QuestionItem(
+                            id = qid,
+                            question = q.optString("question").ifBlank { "请回答这个问题" },
+                            detail = q.optString("detail").takeIf { it.isNotBlank() && it != "null" },
+                            header = q.optString("header").takeIf { it.isNotBlank() && it != "null" },
+                            options = options,
+                            multiSelect = q.optBoolean("multiSelect", false),
+                            intentKind = q.optJSONObject("intent")?.optString("kind")
+                                ?.takeIf { it.isNotBlank() && it != "null" },
+                        )
+                    }
+                }
+                if (questions.isEmpty()) null else ChatInteraction.Questions(
+                    id = id,
+                    questions = questions,
+                    waitCallId = obj.optJSONObject("wait")?.optString("callId")
+                        ?.takeIf { it.isNotBlank() && it != "null" },
+                )
+            }
+            else -> null
+        }
+        if (interaction == null) return
+        _state.update { s ->
+            if (s.interactions.any { it.id == id }) s
+            else s.copy(interactions = s.interactions + interaction)
+        }
+    }
+
+    private fun removeInteraction(id: String) {
+        _state.update { s ->
+            if (s.interactions.none { it.id == id }) s
+            else s.copy(interactions = s.interactions.filterNot { it.id == id })
+        }
+    }
+
+    private fun localizedText(obj: JSONObject?): String? {
+        if (obj == null) return null
+        for (key in listOf("zh", "zh-CN", "zh-Hans", "en")) {
+            val value = obj.optString(key)
+            if (value.isNotBlank() && value != "null") return value
+        }
+        val keys = obj.keys()
+        while (keys.hasNext()) {
+            val value = obj.optString(keys.next())
+            if (value.isNotBlank() && value != "null") return value
+        }
+        return null
     }
 
     private fun appendTextDelta(delta: String) {

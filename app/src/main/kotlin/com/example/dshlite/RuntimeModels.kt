@@ -22,6 +22,18 @@ data class RuntimeUiState(
     val probe: ProbeInfo? = null,
     val initialized: Boolean = false,
     val progress: RuntimeProgress? = null,
+    val memory: EngineMemoryInfo? = null,
+    val maxMemoryMb: Int = 0,
+)
+
+data class EngineMemoryInfo(
+    val rssBytes: Long = 0,
+    val peakRssBytes: Long = 0,
+    val heapUsedBytes: Long = 0,
+    val heapTotalBytes: Long = 0,
+    val externalBytes: Long = 0,
+    val maxHeapBytes: Long = 0,
+    val limitBytes: Long = 0,
 )
 
 data class RuntimeProgress(

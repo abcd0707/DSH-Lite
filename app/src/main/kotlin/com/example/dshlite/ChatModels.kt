@@ -10,6 +10,56 @@ data class TokenUsage(
     val totalTokens: Int = 0,
 )
 
+data class PermissionOption(
+    val value: String,
+    val name: String,
+    val description: String? = null,
+)
+
+data class PermissionCatalog(
+    val options: List<PermissionOption> = emptyList(),
+    val defaultPreset: String? = null,
+)
+
+data class QuestionOption(
+    val label: String,
+    val description: String? = null,
+)
+
+data class QuestionItem(
+    val id: String,
+    val question: String,
+    val detail: String? = null,
+    val header: String? = null,
+    val options: List<QuestionOption> = emptyList(),
+    val multiSelect: Boolean = false,
+    val intentKind: String? = null,
+)
+
+data class QuestionAnswer(
+    val id: String,
+    val selected: List<String> = emptyList(),
+    val custom: String? = null,
+)
+
+sealed interface ChatInteraction {
+    val id: String
+
+    data class Approval(
+        override val id: String,
+        val toolName: String,
+        val callId: String? = null,
+        val title: String,
+        val detail: String? = null,
+    ) : ChatInteraction
+
+    data class Questions(
+        override val id: String,
+        val questions: List<QuestionItem>,
+        val waitCallId: String? = null,
+    ) : ChatInteraction
+}
+
 /** 聊天记录中的一条内容。id 用于 Compose LazyColumn 的稳定 key。 */
 sealed interface ChatItem {
     val id: Long
@@ -56,6 +106,11 @@ data class ChatUiState(
     val modelReady: Boolean? = null,
     val error: String? = null,
     val retryStatus: String? = null,
+    val sessionId: String? = null,
+    val sessionTitle: String? = null,
+    val permissionCatalog: PermissionCatalog? = null,
+    val permissionPreset: String? = null,
+    val interactions: List<ChatInteraction> = emptyList(),
 )
 
 fun usageFromJson(o: JSONObject?): TokenUsage? {

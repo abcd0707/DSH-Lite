@@ -30,17 +30,31 @@ private sealed interface AppScreen {
     data class ProviderForm(val initial: ProviderItem?) : AppScreen
     data object DeepSeekKey : AppScreen
     data object Engine : AppScreen
+    data object Background : AppScreen
+    data object Sessions : AppScreen
 }
 
 @Composable
 fun DSHLiteApp() {
     val context = LocalContext.current.applicationContext
     val runtime by RuntimeController.state.collectAsState()
+    val backgroundEnabled by BackgroundKeepAlive.enabled.collectAsState()
     var screen by remember { mutableStateOf<AppScreen?>(null) }
     var channelsReturnChat by remember { mutableStateOf(true) }
     var formReturn by remember { mutableStateOf<AppScreen>(AppScreen.ModelChannels) }
 
-    LaunchedEffect(Unit) { RuntimeController.attach(context) }
+    LaunchedEffect(Unit) {
+        BackgroundKeepAlive.init(context)
+        RuntimeController.attach(context)
+    }
+
+    LaunchedEffect(backgroundEnabled, runtime.installed) {
+        if (backgroundEnabled && runtime.installed) {
+            BackgroundKeepAlive.start(context)
+        } else {
+            BackgroundKeepAlive.stop(context)
+        }
+    }
 
     LaunchedEffect(runtime.initialized, runtime.installed) {
         if (screen == null && runtime.initialized) {
@@ -67,6 +81,8 @@ fun DSHLiteApp() {
             is AppScreen.ProviderForm -> formReturn
             AppScreen.DeepSeekKey -> AppScreen.ModelChannels
             AppScreen.Engine -> AppScreen.Settings
+            AppScreen.Background -> AppScreen.Settings
+            AppScreen.Sessions -> AppScreen.Chat
             else -> AppScreen.Chat
         }
     }
@@ -99,6 +115,7 @@ fun DSHLiteApp() {
                 screen = AppScreen.ModelChannels
             },
             onOpenEngine = { screen = AppScreen.Engine },
+            onOpenSessions = { screen = AppScreen.Sessions },
         )
         AppScreen.Settings -> SettingsHubScreen(
             onBack = { screen = AppScreen.Chat },
@@ -107,6 +124,7 @@ fun DSHLiteApp() {
                 screen = AppScreen.ModelChannels
             },
             onOpenEngine = { screen = AppScreen.Engine },
+            onOpenBackground = { screen = AppScreen.Background },
         )
         AppScreen.ModelChannels -> ModelChannelsScreen(
             ready = runtime.ready,
@@ -143,6 +161,13 @@ fun DSHLiteApp() {
         AppScreen.Engine -> EngineScreen(
             onBack = { screen = AppScreen.Settings },
             onUninstalled = { screen = AppScreen.Setup },
+            onOpenChat = { screen = AppScreen.Chat },
+        )
+        AppScreen.Background -> BackgroundSettingsScreen(
+            onBack = { screen = AppScreen.Settings },
+        )
+        AppScreen.Sessions -> SessionsScreen(
+            onBack = { screen = AppScreen.Chat },
             onOpenChat = { screen = AppScreen.Chat },
         )
     }

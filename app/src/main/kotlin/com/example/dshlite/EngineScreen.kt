@@ -22,6 +22,7 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
+import java.io.File
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.collections.immutable.toImmutableList
 import ui.feice.mochi.basic.MochiButton
@@ -31,6 +32,7 @@ import ui.feice.mochi.basic.MochiDialogAction
 import ui.feice.mochi.basic.MochiDialogActionRole
 import ui.feice.mochi.basic.MochiLogView
 import ui.feice.mochi.basic.MochiProgressRing
+import ui.feice.mochi.basic.MochiSlider
 import ui.feice.mochi.basic.Text as MochiText
 import ui.feice.mochi.list.MochiListRow
 import ui.feice.mochi.list.MochiListSection
@@ -48,8 +50,11 @@ fun EngineScreen(
     val context = LocalContext.current.applicationContext
     val clipboard = LocalClipboardManager.current
     val state by RuntimeController.state.collectAsState()
+    val paths = remember { RuntimePaths(context) }
     var confirmUninstall by remember { mutableStateOf(false) }
     var pendingUninstall by remember { mutableStateOf(false) }
+    var showMemoryLimitDialog by remember { mutableStateOf(false) }
+    var draftMemoryMb by remember { mutableStateOf(state.maxMemoryMb) }
     val busy = state.phase == Phase.INSTALLING || state.phase == Phase.STARTING ||
         state.phase == Phase.STOPPING
 
@@ -212,6 +217,95 @@ fun EngineScreen(
                     else -> "未发现"
                 },
             )
+            MochiListRow(
+                title = "GPU 路径诊断",
+                subtitle = "开启详细诊断并重启引擎，用于排查 GPU 不可用问题",
+                chevron = true,
+                enabled = state.installed && !busy,
+                onClick = {
+                    val marker = File(paths.rootfsDir, "run/app/gpu-diag")
+                    runCatching {
+                        marker.parentFile?.mkdirs()
+                        marker.writeText("1\n")
+                        RuntimeController.restart(context)
+                    }
+                },
+            )
+            MochiListRow(
+                title = "GPU 后端",
+                value = "CSF · PanVK（默认）",
+                subtitle = "已默认启用 Mesa 26.3.1 通用 PanVK，直连 /dev/mali0；点此恢复默认配置并重启",
+                chevron = true,
+                enabled = state.installed && !busy,
+                onClick = {
+                    val gpuEnv = File(paths.rootfsDir, "etc/husk/gpu-env")
+                    runCatching {
+                        File(paths.rootfsDir, "root/.dsh/dsh-lite-gpu-env-custom").delete()
+                        gpuEnv.parentFile?.mkdirs()
+                        gpuEnv.writeText(
+                            """
+                            @GPU_FAMILY=mali-kbase
+                            VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/husk_panvk_newgen.json
+                            VK_DRIVER_FILES=/usr/share/vulkan/icd.d/husk_panvk_newgen.json
+                            PANVK_KBASE_DRI3=false
+                            PAN_I_WANT_A_BROKEN_VULKAN_DRIVER=1
+                            MESA_VK_IGNORE_CONFORMANCE_WARNING=1
+                            MESA_GLES_VERSION_OVERRIDE=3.2
+                            GSK_RENDERER=cairo
+                            """.trimIndent() + "\n",
+                        )
+                        RuntimeController.restart(context)
+                    }
+                },
+            )
+            MochiListRow(
+                title = "复制 GPU 诊断",
+                subtitle = "复制上次 GPU 路径诊断的完整结果",
+                chevron = true,
+                enabled = state.installed,
+                onClick = {
+                    val file = File(paths.rootfsDir, "run/app/gpu-diag.txt")
+                    val text = if (file.isFile) file.readText() else "尚无 GPU 诊断结果，请先点「GPU 路径诊断」"
+                    clipboard.setText(AnnotatedString(text))
+                    Toast.makeText(context, "GPU 诊断已复制", Toast.LENGTH_SHORT).show()
+                },
+            )
+        }
+
+        MochiListSection(header = "内存") {
+            val memory = state.memory
+            val limitBytes = if (state.maxMemoryMb > 0) state.maxMemoryMb * 1024L * 1024L else 0L
+            val effectiveLimitBytes = if (limitBytes > 0) limitBytes else memory?.limitBytes ?: 0L
+            val rssMb = memory?.rssBytes?.let { "%.0f".format(it / (1024.0 * 1024.0)) } ?: "—"
+            val heapMb = memory?.heapUsedBytes?.let { "%.0f".format(it / (1024.0 * 1024.0)) } ?: "—"
+            val peakMb = memory?.peakRssBytes?.let { "%.0f".format(it / (1024.0 * 1024.0)) } ?: "—"
+            val limitMb = if (effectiveLimitBytes > 0) {
+                "%.0f".format(effectiveLimitBytes / (1024.0 * 1024.0))
+            } else "未限制"
+            val usageRatio = if (effectiveLimitBytes > 0 && memory != null) {
+                (memory.rssBytes.toFloat() / effectiveLimitBytes).coerceIn(0f, 1f)
+            } else null
+
+            MochiListRow(
+                title = "当前占用（RSS）",
+                value = if (rssMb == "—") "—" else "$rssMb MB",
+                subtitle = if (usageRatio != null) {
+                    "约为上限的 ${(usageRatio * 100).toInt()}%"
+                } else "引擎主进程常驻内存（含原生库）",
+            )
+            MochiListRow(title = "峰值占用", value = if (peakMb == "—") "—" else "$peakMb MB")
+            MochiListRow(title = "JS 堆已用", value = if (heapMb == "—") "—" else "$heapMb MB")
+            MochiListRow(
+                title = "内存上限",
+                value = if (state.maxMemoryMb > 0) "${state.maxMemoryMb} MB" else "不限制",
+                subtitle = "重启引擎后生效；达到上限时引擎会被系统回收并自动重启",
+                chevron = true,
+                onClick = {
+                    draftMemoryMb = state.maxMemoryMb
+                    showMemoryLimitDialog = true
+                },
+            )
+            MochiListRow(title = "实际生效上限", value = "$limitMb MB")
         }
 
         Row(
@@ -274,6 +368,60 @@ fun EngineScreen(
                     },
                 ),
             ),
+        )
+    }
+
+    if (showMemoryLimitDialog) {
+        val presets = listOf(0, 2048, 3072, 4096, 6144)
+        val clamped = draftMemoryMb.coerceIn(2048, 6144)
+        MochiDialog(
+            visible = true,
+            onDismissRequest = { showMemoryLimitDialog = false },
+            title = "引擎最大内存",
+            message = "限制 DSH 进程及其子进程的虚拟地址空间与 Node 堆大小。设置后需要重启引擎才会生效；过低可能导致模型或工具分配失败。建议 3072–4096 MB。",
+            actions = persistentListOf(
+                MochiDialogAction("取消", MochiDialogActionRole.Cancel),
+                MochiDialogAction("保存并重启", MochiDialogActionRole.Primary) {
+                    RuntimeController.setMaxMemoryMb(context, draftMemoryMb)
+                    showMemoryLimitDialog = false
+                    RuntimeController.restart(context)
+                },
+            ),
+            content = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    MochiText(
+                        if (draftMemoryMb == 0) "不限制（默认）" else "$draftMemoryMb MB",
+                        style = MochiTheme.textStyles.titleSmall,
+                    )
+                    MochiSlider(
+                        value = clamped.toFloat(),
+                        onValueChange = { draftMemoryMb = it.toInt() },
+                        valueRange = 2048f..6144f,
+                        steps = 16,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    androidx.compose.foundation.layout.FlowRow(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        presets.forEach { preset ->
+                            val selected = draftMemoryMb == preset
+                            MochiButton(
+                                onClick = { draftMemoryMb = preset },
+                                style = if (selected) MochiButtonStyle.Filled else MochiButtonStyle.Outlined,
+                            ) {
+                                MochiText(if (preset == 0) "不限" else "${preset / 1024} GB")
+                            }
+                        }
+                    }
+                    MochiText(
+                        "如果不限制，引擎仍受手机系统自身的内存上限约束。",
+                        style = MochiTheme.textStyles.footnote,
+                        color = MochiTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            },
         )
     }
 }

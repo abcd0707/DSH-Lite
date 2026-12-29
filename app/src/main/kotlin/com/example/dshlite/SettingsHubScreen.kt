@@ -14,6 +14,7 @@ fun SettingsHubScreen(
     onBack: () -> Unit,
     onOpenModelChannels: () -> Unit,
     onOpenEngine: () -> Unit,
+    onOpenBackground: () -> Unit,
 ) {
     val runtime by RuntimeController.state.collectAsState()
     MochiLargeTitleScaffold(
@@ -43,6 +44,14 @@ fun SettingsHubScreen(
                 },
                 chevron = true,
                 onClick = onOpenEngine,
+            )
+        }
+        MochiListSection(header = "后台") {
+            MochiListRow(
+                title = "后台保活",
+                subtitle = "前台服务、常驻通知与电池优化权限",
+                chevron = true,
+                onClick = onOpenBackground,
             )
         }
         MochiListSection(header = "关于") {

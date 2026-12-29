@@ -3,7 +3,7 @@ package com.example.dshlite
 import android.content.Context
 import java.io.File
 
-const val EXPECTED_BRIDGE_VERSION = "m2.2-0.1.0"
+const val EXPECTED_BRIDGE_VERSION = "m2.3-0.1.0"
 
 /**
  * App 私有目录里的运行时布局。

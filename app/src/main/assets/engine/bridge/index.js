@@ -8,6 +8,8 @@
 
 export const name = 'dsh-lite-bridge';
 
+import path from 'node:path';
+
 const CUSTOM_CHANNEL_IDLE_TIMEOUT_MS = 60_000;
 
 /**
@@ -44,6 +46,47 @@ function normalizeCustomChannelTimeouts(settings) {
 }
 
 export function apply(ctx) {
+  // Cordis 会在插件卸载时自动清理 ctx.on 的监听。这里直接在插件上下文注册，
+  // 不能放进后面的 ctx.inject 回调里：瀑布事件需要在 bridge 服务之外也能被
+  // 监听，否则 DSH 的提问/审批会走 no-provider 路径，App 永远收不到请求。
+  const askInteraction = globalThis.__dshLiteAskInteraction;
+  const sessionIdOf = (request) => request?.agent?.session?.id || request?.agent?.id;
+  if (typeof askInteraction === 'function' && typeof ctx.on === 'function') {
+    ctx.on('approval/request', async (request, next) => {
+      const sessionId = sessionIdOf(request);
+      if (!sessionId) return next();
+      const answer = await askInteraction(
+        'approval',
+        sessionId,
+        {
+          toolName: request.toolName,
+          ...(request.callId === undefined ? {} : { callId: request.callId }),
+          ...(request.reason === undefined ? {} : { reason: request.reason }),
+          ...(request.displayReason === undefined ? {} : { displayReason: request.displayReason }),
+        },
+        request.signal,
+      );
+      if (!answer || !['allowed-once', 'rejected', 'cancelled'].includes(answer.outcome)) return next();
+      return answer.outcome;
+    });
+
+    ctx.on('user-questions/request', async (request, next) => {
+      const sessionId = sessionIdOf(request);
+      if (!sessionId) return next();
+      const answer = await askInteraction(
+        'question',
+        sessionId,
+        {
+          questions: request.questions,
+          ...(request.wait === undefined ? {} : { wait: request.wait }),
+        },
+        request.signal,
+      );
+      if (!answer || !Array.isArray(answer.answers)) return next();
+      return { answers: answer.answers };
+    });
+  }
+
   // 必须等 credentials 一起就绪；服务加载顺序不固定，只等 sessionController 时
   // ctx.get('credentials') 有时还是 undefined，App 设置页就会报 bridge_not_ready。
   // DSH Go 的模型渠道/模型目录功能需要连同 settings、llm、modelController、
@@ -68,7 +111,7 @@ export function apply(ctx) {
     const agentDefaultModel = ctx.get('agentDefaultModel');
 
     globalThis.__dshLiteBridge = {
-      version: 'm2.2-0.1.0',
+      version: 'm2.3-0.1.0',
       sessionController,
       credentials,
       permissionPresets,
@@ -77,6 +120,16 @@ export function apply(ctx) {
       modelController,
       agentDefaultModel,
     };
+
+    if (typeof ctx.inject === 'function') {
+      ctx.inject(['workspaceController', 'workspaceRegistry'], () => {
+        const b = globalThis.__dshLiteBridge;
+        if (!b) return;
+        b.workspaceController = ctx.get('workspaceController');
+        b.workspaceRegistry = ctx.get('workspaceRegistry');
+        console.error('[dsh-lite-bridge] attached workspaceController +workspaceRegistry');
+      });
+    }
 
     console.error(
       '[dsh-lite-bridge] attached sessionController'
@@ -88,13 +141,59 @@ export function apply(ctx) {
         + (agentDefaultModel ? ' +agentDefaultModel' : ''),
     );
 
+    // Husk 的 guest path shim 会让 rg 对绝对路径（如 /root/work）stat 失败；
+    // 这里包装 ctx.subprocess.spawn，把 rg 的绝对路径参数相对化到 cwd。
+    const subprocess = ctx.get('subprocess');
+    const rgShim = '/opt/app/rg-shim.cjs';
+    if (subprocess && typeof subprocess.spawn === 'function') {
+      const originalSpawn = subprocess.spawn.bind(subprocess);
+      subprocess.spawn = (spec) => {
+        const argv = Array.isArray(spec?.argv) ? spec.argv : null;
+        if (!argv || argv.length === 0 || typeof argv[0] !== 'string') {
+          return originalSpawn(spec);
+        }
+        if (!argv[0].endsWith('/rg') && argv[0] !== 'rg') {
+          return originalSpawn(spec);
+        }
+        const cwd = typeof spec.cwd === 'string' && spec.cwd ? spec.cwd : process.cwd();
+        const next = [...argv.slice(1)];
+        const toRel = (abs) => {
+          if (typeof abs !== 'string' || !abs.startsWith('/')) return null;
+          const rel = path.posix.relative(cwd, path.posix.normalize(abs));
+          if (rel.startsWith('..') || path.posix.isAbsolute(rel)) return null;
+          if (rel === '') return '.';
+          return rel;
+        };
+        let afterDashDash = false;
+        for (let i = 0; i < next.length; i++) {
+          const arg = next[i];
+          if (arg === '--') {
+            afterDashDash = true;
+            continue;
+          }
+          if (afterDashDash) {
+            const rel = toRel(arg);
+            if (rel !== null) next[i] = rel;
+            continue;
+          }
+          const eq = arg.indexOf('=');
+          if (eq > 0 && arg.startsWith('--') && arg.slice(eq + 1).startsWith('/')) {
+            const rel = toRel(arg.slice(eq + 1));
+            if (rel !== null) next[i] = `${arg.slice(0, eq)}=${rel}`;
+          }
+        }
+        const env = { ...(spec.env || {}), DSH_LITE_GUEST_CWD: cwd };
+        return originalSpawn({ ...spec, argv: [process.execPath, rgShim, argv[0], ...next], env });
+      };
+    }
+
     if (settings) {
       setTimeout(() => normalizeCustomChannelTimeouts(settings), 0);
     }
 
     if (typeof ctx.effect === 'function') {
       ctx.effect(() => () => {
-        if (globalThis.__dshLiteBridge?.version === 'm2.2-0.1.0') {
+        if (globalThis.__dshLiteBridge?.version === 'm2.3-0.1.0') {
           globalThis.__dshLiteBridge = undefined;
         }
       }, 'dsh-lite-bridge: detach');
