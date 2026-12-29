@@ -160,9 +160,10 @@ export function apply(ctx) {
         const toRel = (abs) => {
           if (typeof abs !== 'string' || !abs.startsWith('/')) return null;
           const rel = path.posix.relative(cwd, path.posix.normalize(abs));
-          if (rel.startsWith('..') || path.posix.isAbsolute(rel)) return null;
+          if (path.posix.isAbsolute(rel)) return null;
           if (rel === '') return '.';
-          return rel;
+          // 让 rg-shim.cjs 统一处理 host/guest cwd 换算，避免此处与子进程视角不一致。
+          return abs;
         };
         let afterDashDash = false;
         for (let i = 0; i < next.length; i++) {

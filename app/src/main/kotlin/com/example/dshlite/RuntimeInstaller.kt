@@ -139,6 +139,24 @@ class RuntimeInstaller(
     }
 
     /**
+     * 重新安装运行环境：保留 /root/work 工作区、对话与模型配置，
+     * 重新解压 Husk + Ubuntu + DSH 并同步当前 APK 的 engine/ 载荷。
+     * 调用方需先停止引擎。
+     */
+    fun reinstall(progress: ((Float, String) -> Unit)? = null) {
+        log("开始重新安装运行环境（保留工作区与配置）")
+        paths.rootfsDir.deleteRecursively()
+        paths.huskDir.deleteRecursively()
+        paths.huskTar.delete()
+        paths.rootfsTar.delete()
+        paths.installMarker.delete()
+        paths.linuxDir.mkdirs()
+        paths.huskDir.mkdirs()
+        install(progress)
+        syncEngine()
+    }
+
+    /**
      * 把 APK 的 engine/ 载荷同步到 rootfs/opt/app，并把 services.conf 写到 /etc/husk。
      * 每次启动前都会调用，所以改桥/改脚本只需要更新 APK。
      */

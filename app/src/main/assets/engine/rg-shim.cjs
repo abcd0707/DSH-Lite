@@ -3,9 +3,10 @@
 // Husk's guest path shim rejects absolute `/...` stat/open from spawned
 // processes unless the path is passed through, while DSH's glob/grep tools
 // legitimately pass absolute paths like `/root/work`. This wrapper rewrites
-// absolute search targets under the current working directory into cwd-relative
-// paths before exec'ing the real packaged ripgrep binary. Relative paths and
-// absolute paths outside cwd are left untouched.
+// absolute search targets into cwd-relative paths before exec'ing the real
+// packaged ripgrep binary. Husk rejects absolute stat/open from spawned
+// processes even when the file exists, so any absolute path is rewritten to a
+// relative path from cwd (e.g. `/opt/app` -> `../../opt/app`).
 const { spawnSync } = require('node:child_process');
 const path = require('node:path');
 
@@ -18,9 +19,16 @@ const cwd = process.env.DSH_LITE_GUEST_CWD || process.cwd();
 function toRelative(abs) {
   if (typeof abs !== 'string' || !abs.startsWith('/')) return null;
   const rel = path.relative(cwd, path.posix.normalize(abs));
-  if (rel.startsWith('..') || path.isAbsolute(rel)) return null;
+  if (path.isAbsolute(rel)) return null;
   if (rel === '') return '.';
-  return rel.split(path.sep).join('/');
+  // Husk 下 spawnSync 的子进程 cwd 会回到 host 真实目录（带 rootfs 前缀），
+  // 所以向上跨越 cwd 的相对路径会多退几层；用 host cwd 与 guest cwd 的
+  // 差值换算成子进程视角下的相对路径，使两者指向同一 guest 位置。
+  const hostCwd = process.cwd();
+  const prefix = hostCwd.endsWith(cwd) ? hostCwd.slice(0, hostCwd.length - cwd.length) : '';
+  if (!prefix) return rel.split(path.sep).join('/');
+  const fromHost = path.relative(hostCwd, path.posix.join(prefix, path.posix.normalize(abs)));
+  return fromHost.split(path.sep).join('/');
 }
 
 const out = [];

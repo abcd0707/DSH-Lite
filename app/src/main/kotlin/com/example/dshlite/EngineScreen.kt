@@ -52,6 +52,7 @@ fun EngineScreen(
     val state by RuntimeController.state.collectAsState()
     val paths = remember { RuntimePaths(context) }
     var confirmUninstall by remember { mutableStateOf(false) }
+    var confirmReinstall by remember { mutableStateOf(false) }
     var pendingUninstall by remember { mutableStateOf(false) }
     var showMemoryLimitDialog by remember { mutableStateOf(false) }
     var draftMemoryMb by remember { mutableStateOf(state.maxMemoryMb) }
@@ -340,6 +341,13 @@ fun EngineScreen(
         if (state.installed) {
             MochiListSection {
                 MochiListRow(
+                    title = "重新安装引擎",
+                    subtitle = "重新解压 Ubuntu / Husk / DSH 并同步当前安装包；保留 /root/work、对话与模型配置",
+                    chevron = true,
+                    enabled = !busy,
+                    onClick = { confirmReinstall = true },
+                )
+                MochiListRow(
                     title = "卸载运行环境",
                     subtitle = "删除本机 Ubuntu、DSH、对话与模型配置，下次打开会重新进入初始化",
                     destructive = true,
@@ -365,6 +373,26 @@ fun EngineScreen(
                     onClick = {
                         pendingUninstall = true
                         RuntimeController.uninstall(context)
+                    },
+                ),
+            ),
+        )
+    }
+
+    if (confirmReinstall) {
+        MochiDialog(
+            visible = true,
+            onDismissRequest = { confirmReinstall = false },
+            title = "重新安装本机引擎？",
+            message = "会停止并重新解压 Ubuntu / Husk / DSH 运行环境，然后自动启动。/root/work 工作区、对话记录与模型配置会保留；修复损坏的运行时或更新大版本时可用。",
+            actions = persistentListOf(
+                MochiDialogAction("取消", MochiDialogActionRole.Cancel),
+                MochiDialogAction(
+                    label = "重新安装",
+                    role = MochiDialogActionRole.Destructive,
+                    onClick = {
+                        confirmReinstall = false
+                        RuntimeController.reinstall(context)
                     },
                 ),
             ),

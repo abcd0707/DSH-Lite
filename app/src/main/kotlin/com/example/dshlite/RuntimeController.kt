@@ -384,6 +384,65 @@ object RuntimeController {
     }
 
     /** 删除 App 私有的 Husk/rootfs。会同时停掉引擎；下次进入对话会重新走安装引导。 */
+
+    /**
+     * 重新安装引擎运行环境，保留 /root/work 工作区、对话与模型配置。
+     * 重装后自动启动引擎。
+     */
+    fun reinstall(context: Context) {
+        attach(context)
+        val p = paths ?: return
+        val ins = installer ?: return
+        val s = session ?: return
+        if (!busy.compareAndSet(false, true)) return
+        _state.update {
+            it.copy(
+                phase = Phase.INSTALLING,
+                message = "正在重新安装引擎…",
+                ready = null,
+                probe = null,
+                progress = RuntimeProgress(0f, "正在停止引擎并清理运行环境"),
+            )
+        }
+        log("开始重新安装引擎")
+        scope.launch {
+            try {
+                runCatching { s.stop() }
+                ins.reinstall { fraction, label ->
+                    _state.update { it.copy(progress = RuntimeProgress(fraction, label)) }
+                }
+                val r = s.start()
+                val probe = s.fetchProbe()
+                _state.update {
+                    it.copy(
+                        phase = Phase.RUNNING,
+                        message = "引擎已重新安装并启动",
+                        installed = true,
+                        ready = r,
+                        probe = probe,
+                        progress = RuntimeProgress(1f, "运行环境已就绪"),
+                    )
+                }
+                autoStartAttempted.set(false)
+                log("引擎重新安装完成")
+            } catch (t: Throwable) {
+                log("重新安装失败：${t.message}")
+                _state.update {
+                    it.copy(
+                        phase = Phase.FAILED,
+                        message = "重新安装失败：${t.message}",
+                        installed = p.installed,
+                        ready = null,
+                        probe = null,
+                        progress = null,
+                    )
+                }
+            } finally {
+                busy.set(false)
+            }
+        }
+    }
+
     fun uninstall(context: Context) {
         attach(context)
         val p = paths ?: return
