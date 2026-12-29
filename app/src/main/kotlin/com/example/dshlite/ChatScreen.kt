@@ -63,6 +63,7 @@ fun ChatScreen(
     var input by remember { mutableStateOf("") }
     var showPicker by remember { mutableStateOf(false) }
     var showPermissionPicker by remember { mutableStateOf(false) }
+    var showEffortPicker by remember { mutableStateOf(false) }
     // 用户上滑查看历史时暂停自动跟随，避免模型流式输出把视野一直拽回底部。
     var stickToBottom by remember { mutableStateOf(true) }
     var lastFirstIndex by remember { mutableIntStateOf(0) }
@@ -193,6 +194,7 @@ fun ChatScreen(
                 onOpenModelPicker = { showPicker = true },
                 onOpenModelChannels = onOpenModelChannels,
                 onOpenPermissionPicker = { showPermissionPicker = true },
+                onOpenEffortPicker = { showEffortPicker = true },
                 onSend = {
                     val text = input.trim()
                     if (text.isNotEmpty() && ChatController.send(text)) input = ""
@@ -227,6 +229,24 @@ fun ChatScreen(
             onDismiss = { showPermissionPicker = false },
         )
     }
+    if (showEffortPicker) {
+        val catalog = chat.catalog
+        val selection = chat.selection
+        val model = if (catalog != null && selection != null) catalog.find(selection) else null
+        if (model != null && selection != null && model.efforts.size >= 2) {
+            EffortPickerSheet(
+                efforts = model.efforts,
+                current = selection.reasoningEffort,
+                onSelect = { effortId ->
+                    ChatController.selectModel(selection.copy(reasoningEffort = effortId))
+                    showEffortPicker = false
+                },
+                onDismiss = { showEffortPicker = false },
+            )
+        } else {
+            showEffortPicker = false
+        }
+    }
 }
 
 @Composable
@@ -240,6 +260,7 @@ private fun ChatComposer(
     onOpenModelPicker: () -> Unit,
     onOpenModelChannels: () -> Unit,
     onOpenPermissionPicker: () -> Unit,
+    onOpenEffortPicker: () -> Unit,
     onSend: () -> Unit,
     onStop: () -> Unit,
     onReconnect: () -> Unit,
@@ -335,6 +356,17 @@ private fun ChatComposer(
                     onClick = onOpenPermissionPicker,
                     enabled = chat.connected && chat.sessionId != null,
                 )
+            }
+            if (chat.modelReady == true && chat.selection != null && chat.catalog != null) {
+                val selectedModel = chat.catalog?.find(chat.selection)
+                if (selectedModel != null && selectedModel.efforts.size >= 2) {
+                    val effort = selectedModel.efforts.firstOrNull { it.id == chat.selection?.reasoningEffort }
+                    MochiChip(
+                        label = "思考：" + (effort?.name ?: "默认"),
+                        selected = false,
+                        onClick = onOpenEffortPicker,
+                    )
+                }
             }
         }
 

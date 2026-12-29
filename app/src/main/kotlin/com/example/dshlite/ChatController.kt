@@ -53,6 +53,8 @@ object ChatController {
     private val lock = Any()
     private val wsLock = Any()
     private val nextId = AtomicLong(1)
+    // AI 交付文件先缓存，等到 turn.finished 再一次性追加到对话末尾。
+    private val pendingDeliverables = mutableListOf<ChatItem.Deliverable>()
 
     @Volatile private var currentReady: ReadyInfo? = null
     @Volatile private var sessionId: String? = null
@@ -735,7 +737,9 @@ object ChatController {
                     )
                 }
             }
-            "snapshot.started" -> _state.update {
+            "snapshot.started" -> {
+                synchronized(pendingDeliverables) { pendingDeliverables.clear() }
+                _state.update {
                 it.copy(
                     messages = emptyList(),
                     running = false,
@@ -743,6 +747,7 @@ object ChatController {
                     error = null,
                     retryStatus = null,
                 )
+                }
             }
             "snapshot.finished" -> {
                 cancelAutoReconnect()
@@ -759,8 +764,14 @@ object ChatController {
                             else -> item
                         }
                     }
+                // 交付文件在对话结束后统一显示在底部，避免在生成过程中插入打断阅读。
+                val pending = synchronized(pendingDeliverables) {
+                    val items = pendingDeliverables.toList()
+                    pendingDeliverables.clear()
+                    items
+                }
                 s.copy(
-                    messages = cleaned,
+                    messages = cleaned + pending,
                     running = false,
                     retryStatus = null,
                     interactions = emptyList(),
@@ -878,14 +889,14 @@ object ChatController {
                     val file = files.optJSONObject(i) ?: continue
                     val path = file.optString("path")
                     if (path.isBlank()) continue
-                    append(
+                    val item =
                         ChatItem.Deliverable(
                             id = newId(),
                             path = path,
                             description = file.optString("description").orEmpty(),
                             seq = seq,
-                        ),
-                    )
+                        )
+                    synchronized(pendingDeliverables) { pendingDeliverables += item }
                 }
             }
             "interaction.request" -> handleInteractionRequest(obj)
