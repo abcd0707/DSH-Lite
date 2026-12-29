@@ -1,0 +1,34 @@
+# Android / Gradle
+.gradle/
+.kotlin/
+build/
+**/build/
+local.properties
+.idea/
+*.iml
+out/
+*.apk
+
+# Generated runtime assets (large files, produce them with runtime-build/build-m0.sh)
+app/src/main/assets/runtime/
+node_modules/
+*.tar
+*.tar.gz
+*.tar.zst
+runtime-build/rootfs*
+runtime-build/husk
+runtime-build/husk-*
+runtime-build/husk-dist/
+runtime-build/install-tmp/
+runtime-build/*.log
+runtime-build/*.status
+runtime-build/.husk-install-state
+
+# Signing / secrets
+*.jks
+*.keystore
+*.p12
+*.pem
+*.key
+keystore.properties
+.env*

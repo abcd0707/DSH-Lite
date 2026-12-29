@@ -1,0 +1,8 @@
+{
+  "name": "dsh-lite-bridge",
+  "version": "0.1.0",
+  "description": "DSH Lite host bridge: exposes DSH session/credential/permission services to the preload /v1 server.",
+  "type": "module",
+  "main": "index.js",
+  "license": "MIT"
+}
