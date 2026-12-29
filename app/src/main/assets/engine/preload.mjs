@@ -433,7 +433,7 @@ function mapDurableEvent(ws, event) {
       const content = data.message?.content;
       const text = contentText(content);
       const reasoning = contentReasoning(content);
-      if (text || reasoning) {
+      if (text || reasoning || data.usage) {
         const source = data.message?.source;
         sendWs(ws, {
           type: 'assistant.message',
@@ -441,6 +441,7 @@ function mapDurableEvent(ws, event) {
           reasoning,
           content: contentParts(content),
           ...(data.usage === undefined ? {} : { usage: data.usage }),
+          ...(data.contextPressure === undefined ? {} : { contextPressure: data.contextPressure }),
           ...(data.interrupted === true ? { interrupted: true } : {}),
           ...(source && typeof source === 'object'
             ? { model: { provider: source.provider ?? null, model: source.model ?? null } }
@@ -789,6 +790,51 @@ async function handleHttp(req, res) {
     send(res, 200, memorySnapshot());
     return;
   }
+  if (pathname === '/v1/extensions' && req.method === 'GET') {
+    const ext = globalThis.__dshLiteExt;
+    if (!ext) {
+      send(res, 503, { error: 'bridge_not_ready' });
+      return;
+    }
+    try {
+      const [plugins, skills] = await Promise.all([
+        ext.listPlugins().catch((error) => ({ error: String(error?.message || error) })),
+        ext.listSkills().catch((error) => ({ error: String(error?.message || error) })),
+      ]);
+      send(res, 200, {
+        plugins: Array.isArray(plugins) ? plugins : [],
+        skills: Array.isArray(skills) ? skills : [],
+        errors: [
+          ...(plugins?.error ? [plugins.error] : []),
+          ...(skills?.error ? [skills.error] : []),
+        ],
+      });
+    } catch (error) {
+      send(res, 500, { error: String(error?.message || error) });
+    }
+    return;
+  }
+  if (pathname === '/v1/extensions/plugin' && req.method === 'POST') {
+    const ext = globalThis.__dshLiteExt;
+    if (!ext) {
+      send(res, 503, { error: 'bridge_not_ready' });
+      return;
+    }
+    try {
+      const body = await readJsonBody(req);
+      const id = String(body?.id || '');
+      const enabled = body?.enabled === true;
+      if (!id) {
+        send(res, 400, { error: 'missing_id' });
+        return;
+      }
+      await ext.setPluginEnabled(id, enabled);
+      send(res, 200, { ok: true });
+    } catch (error) {
+      send(res, 500, { error: String(error?.message || error) });
+    }
+    return;
+  }
 
   if (pathname === '/v1/providers') {
     const bridge = getBridge();
@@ -952,6 +998,16 @@ async function handleHttp(req, res) {
       return;
     }
     const catalog = await bridge.modelController.catalog();
+    // 自定义渠道若无 reasoning 元数据，pi-ai 默认只报 off；仍给出常用思考档位，
+    // 让「思考深度」在模型选择面板可见，并把档位映射到标准 reasoningEffort。
+    const fallbackEfforts = [
+      { id: 'off', name: '关闭' },
+      { id: 'minimal', name: '极低' },
+      { id: 'low', name: '低' },
+      { id: 'medium', name: '中' },
+      { id: 'high', name: '高' },
+      { id: 'xhigh', name: '极高' },
+    ];
     send(res, 200, {
       default: catalog.default,
       routableProviders: catalog.routableProviders,
@@ -963,7 +1019,9 @@ async function handleHttp(req, res) {
           name: model.name,
           ...(model.description === undefined ? {} : { description: model.description }),
           provider: group.id,
-          efforts: model.reasoning?.efforts ?? [],
+          efforts: (Array.isArray(model.reasoning?.efforts) && model.reasoning.efforts.length > 1)
+            ? model.reasoning.efforts
+            : fallbackEfforts,
           ...(model.reasoning?.defaultEffort === undefined ? {} : { defaultEffort: model.reasoning.defaultEffort }),
           ...(model.badge === undefined ? {} : { badge: model.badge }),
         })),
@@ -1046,14 +1104,21 @@ async function handleHttp(req, res) {
         send(res, 400, { error: 'invalid_selection', message: '缺少 provider 或 model' });
         return;
       }
-      const selected = await bridge.sessionController.selectModel({
+      const selectionArg = {
         sessionId,
         provider,
         model,
         ...(typeof body.reasoningEffort === 'string' && body.reasoningEffort
           ? { reasoningEffort: body.reasoningEffort }
           : {}),
-      });
+      };
+      const selected = await bridge.sessionController.selectModel(selectionArg)
+        .catch((error) => {
+          if (!selectionArg.reasoningEffort || !/UNSUPPORTED_REASONING_EFFORT|does not support reasoning effort/i
+            .test(String(error?.message || error))) throw error;
+          delete selectionArg.reasoningEffort;
+          return bridge.sessionController.selectModel(selectionArg);
+        });
       send(res, 200, { selected: selected.selected });
       return;
     }
@@ -1210,12 +1275,21 @@ async function handleHttp(req, res) {
         const sessionId = result.sessionId;
         let selected = null;
         if (provider && model) {
-          const selection = await bridge.sessionController.selectModel({
+          const selectionArg = {
             sessionId,
             provider,
             model,
             ...(reasoningEffort ? { reasoningEffort } : {}),
-          });
+          };
+          // 自定义渠道可能没有声明 reasoningEfforts；传入未声明的档位会让
+          // pi-ai 抛 UNSUPPORTED_REASONING_EFFORT，导致新对话创建失败。
+          const selection = await bridge.sessionController.selectModel(selectionArg)
+            .catch((error) => {
+              if (!reasoningEffort || !/UNSUPPORTED_REASONING_EFFORT|does not support reasoning effort/i
+                .test(String(error?.message || error))) throw error;
+              delete selectionArg.reasoningEffort;
+              return bridge.sessionController.selectModel(selectionArg);
+            });
           selected = selection.selected ?? null;
         }
         return { ...result, selected };
@@ -1323,9 +1397,32 @@ async function handleHttp(req, res) {
 
     if (action === 'prompt') {
       const text = typeof body.text === 'string' ? body.text : '';
-      if (!text.trim()) {
+      const attachments = Array.isArray(body.attachments) ? body.attachments : [];
+      if (!text.trim() && attachments.length === 0) {
         send(res, 400, { error: 'empty_prompt' });
         return;
+      }
+      const content = [];
+      if (text.trim()) content.push({ type: 'text', text });
+      // 图片直接以 base64 内联；其它文件先落到工作区，让模型用 read/bash 访问。
+      const fs = await import('node:fs/promises');
+      const pathMod = await import('node:path');
+      for (let i = 0; i < attachments.length; i++) {
+        const item = attachments[i];
+        if (!item || typeof item.data !== 'string') continue;
+        const name = pathMod.basename(String(item.name || `upload-${i}`)).replace(/[^A-Za-z0-9._\-\u4e00-\u9fff]/g, '_');
+        const imageMime = typeof item.mimeType === 'string' && item.mimeType.startsWith('image/')
+          ? item.mimeType.replace('image/jpg', 'image/jpeg')
+          : null;
+        if (imageMime && ['image/png', 'image/jpeg', 'image/gif', 'image/webp'].includes(imageMime)) {
+          content.push({ type: 'image', mediaType: imageMime, data: item.data, name });
+        } else {
+          const dir = '/root/work/uploads';
+          await fs.mkdir(dir, { recursive: true });
+          const target = pathMod.join(dir, `${Date.now()}-${name}`);
+          await fs.writeFile(target, Buffer.from(item.data, 'base64'));
+          content.push({ type: 'text', text: `[用户上传的文件：${target}，可用 read/bash 读取]` });
+        }
       }
       const result = await bridge.sessionController.prompt(
         {
@@ -1334,7 +1431,7 @@ async function handleHttp(req, res) {
             : crypto.randomUUID(),
           sessionId,
           mode: 'queue',
-          content: [{ type: 'text', text }],
+          content,
         },
         AbortSignal.timeout(15000),
       );

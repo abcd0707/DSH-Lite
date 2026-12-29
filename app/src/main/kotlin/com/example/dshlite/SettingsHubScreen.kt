@@ -15,6 +15,7 @@ import ui.feice.mochi.list.MochiListSection
 import ui.feice.mochi.navigation.MochiBackButton
 import ui.feice.mochi.navigation.MochiLargeTitleScaffold
 import ui.feice.mochi.theme.MochiDefaults
+import ui.feice.mochi.theme.MochiTheme
 
 @Composable
 fun SettingsHubScreen(
@@ -22,6 +23,7 @@ fun SettingsHubScreen(
     onOpenModelChannels: () -> Unit,
     onOpenEngine: () -> Unit,
     onOpenBackground: () -> Unit,
+    onOpenExtensions: () -> Unit,
 ) {
     val runtime by RuntimeController.state.collectAsState()
     val context = LocalContext.current.applicationContext
@@ -33,6 +35,7 @@ fun SettingsHubScreen(
     ) {
         MochiListSection(header = "模型") {
             MochiListRow(
+                leading = { AppIcon(R.drawable.ic_model, MochiTheme.colorScheme.primary) },
                 title = "模型渠道",
                 subtitle = "DeepSeek 官方 API 与自定义模型提供商",
                 chevron = true,
@@ -41,6 +44,7 @@ fun SettingsHubScreen(
         }
         MochiListSection(header = "运行环境") {
             MochiListRow(
+                leading = { AppIcon(R.drawable.ic_engine, MochiTheme.colorScheme.primary) },
                 title = "本机引擎",
                 subtitle = when (runtime.phase) {
                     Phase.RUNNING -> "运行中"
@@ -57,14 +61,25 @@ fun SettingsHubScreen(
         }
         MochiListSection(header = "后台") {
             MochiListRow(
+                leading = { AppIcon(R.drawable.ic_shield, MochiTheme.colorScheme.primary) },
                 title = "后台保活",
                 subtitle = "前台服务、常驻通知与电池优化权限",
                 chevron = true,
                 onClick = onOpenBackground,
             )
         }
+        MochiListSection(header = "扩展") {
+            MochiListRow(
+                leading = { AppIcon(R.drawable.ic_plugin, MochiTheme.colorScheme.primary) },
+                title = "插件与技能",
+                subtitle = "查看并切换已安装的 DSH 插件与技能",
+                chevron = true,
+                onClick = onOpenExtensions,
+            )
+        }
         MochiListSection(header = "外观") {
             MochiListRow(
+                leading = { AppIcon(R.drawable.ic_theme, MochiTheme.colorScheme.primary) },
                 title = "主题",
                 subtitle = "选择浅色、深色或跟随系统",
             )

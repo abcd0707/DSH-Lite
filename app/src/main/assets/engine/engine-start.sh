@@ -98,6 +98,25 @@ GSK_RENDERER=cairo
 EOF
 fi
 
+# 将 DSH Go 随包自带的技能（由官方 MIT npm 包提供）安装到用户技能目录，
+# 让 skill 服务按用户技能层发现，同时「设置 → 插件与技能」可见并可管理。
+if [ -d /opt/dsh/node_modules/@deepseek-ai ]; then
+  /usr/bin/mkdir -p /root/work/.dsh/skills
+  for spec in \
+    "dsh-agent-preset/skills/dsh-doc:dsh-doc" \
+    "dsh-agent-preset/skills/dsh-upgrade-plugin:dsh-upgrade-plugin" \
+    "dsh-skill-office/assets/office:office" \
+    "dsh-experimental-inspector/skills/inspector-trace:inspector-trace" \
+    "dsh-sandbox-windows-acl/assets/diagnose-windows-sandbox-acl:diagnose-windows-sandbox-acl"; do
+    src="/opt/dsh/node_modules/@deepseek-ai/${spec%%:*}"
+    dst="/root/work/.dsh/skills/${spec##*:}"
+    if [ -f "$src/SKILL.md" ] && [ ! -f "$dst/SKILL.md" ]; then
+      /usr/bin/mkdir -p "$dst"
+      /bin/cp -a "$src/." "$dst/" 2>/dev/null || true
+    fi
+  done
+fi
+
 cd /root/work
 
 # 和 DSH 同一个进程加载 preload.mjs（Node --import），由它提供 /v1 并拦截

@@ -10,10 +10,38 @@ import android.view.WindowManager
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.unit.sp
+import androidx.core.view.WindowCompat
 import androidx.core.content.ContextCompat
 import ui.feice.mochi.effect.overscroll.ProvideMochiOverscroll
+import ui.feice.mochi.theme.defaultTextStyles
 import ui.feice.mochi.theme.MochiTheme
+import ui.feice.mochi.theme.mochiGlassMaterials
 import ui.feice.mochi.utils.mochiEnableEdgeToEdge
+
+/** 在 Mochi 默认字阶上整体缩小约 1sp，适合小屏手机长时间阅读。 */
+private fun compactTextStyles() = defaultTextStyles().let { base ->
+    fun TextStyle.smaller(bySp: Int) = copy(
+        fontSize = (fontSize.value - bySp).sp,
+        lineHeight = (lineHeight.value - bySp * 2).sp,
+    )
+    base.copy(
+        largeTitle = base.largeTitle.smaller(4),
+        headlineSmall = base.headlineSmall.smaller(3),
+        titleLarge = base.titleLarge.smaller(2),
+        titleMedium = base.titleMedium.smaller(1),
+        titleSmall = base.titleSmall.smaller(1),
+        body = base.body.smaller(2),
+        bodyLarge = base.bodyLarge.smaller(1),
+        bodyMedium = base.bodyMedium.smaller(1),
+        bodySmall = base.bodySmall.smaller(1),
+        subhead = base.subhead.smaller(1),
+        footnote = base.footnote.smaller(1),
+        navTitle = base.navTitle.smaller(1),
+    )
+}
 
 class MainActivity : ComponentActivity() {
     private val storagePermissionLauncher = registerForActivityResult(
@@ -28,7 +56,18 @@ class MainActivity : ComponentActivity() {
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         requestStorageAccessIfNeeded()
         setContent {
-            MochiTheme(controller = AppTheme.controller()) {
+            MochiTheme(
+                controller = AppTheme.controller(),
+                materials = mochiGlassMaterials(),
+                textStyles = compactTextStyles(),
+            ) {
+                val dark = ui.feice.mochi.theme.MochiTheme.colorScheme.isDark
+                LaunchedEffect(dark) {
+                    val bg = if (dark) android.graphics.Color.parseColor("#141416")
+                    else android.graphics.Color.parseColor("#F5F5F7")
+                    window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(bg))
+                    WindowCompat.getInsetsController(window, window.decorView).isAppearanceLightStatusBars = !dark
+                }
                 ProvideMochiOverscroll {
                     DSHLiteApp()
                 }

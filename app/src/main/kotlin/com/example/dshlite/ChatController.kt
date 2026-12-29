@@ -37,6 +37,8 @@ object ChatController {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val _state = MutableStateFlow(ChatUiState())
     val state: StateFlow<ChatUiState> = _state
+    private val _extensions = MutableStateFlow(ExtensionState())
+    val extensions: StateFlow<ExtensionState> = _extensions
 
     private val jsonType = "application/json; charset=utf-8".toMediaType()
     private val httpClient = OkHttpClient.Builder()
@@ -182,6 +184,76 @@ object ChatController {
     }
 
     /** 切换当前会话的权限档位；完全权限只作为显式选择，不再默认写入。 */
+    fun refreshExtensions() {
+        val ready = currentReady ?: return
+        _extensions.update { it.copy(loading = true) }
+        scope.launch {
+            try {
+                val response = request(ready, "GET", "/v1/extensions", null)
+                val json = response.json
+                if (response.code == 200 && json != null) {
+                    val plugins = mutableListOf<PluginItem>()
+                    json.optJSONArray("plugins")?.let { arr ->
+                        for (i in 0 until arr.length()) {
+                            val o = arr.optJSONObject(i) ?: continue
+                            plugins += PluginItem(
+                                id = o.optString("id"),
+                                name = o.optString("name"),
+                                description = o.optString("description"),
+                                version = o.optString("version"),
+                                enabled = o.optBoolean("enabled", true),
+                                readOnly = o.optBoolean("readOnly", false),
+                            )
+                        }
+                    }
+                    val skills = mutableListOf<SkillItem>()
+                    json.optJSONArray("skills")?.let { arr ->
+                        for (i in 0 until arr.length()) {
+                            val o = arr.optJSONObject(i) ?: continue
+                            skills += SkillItem(
+                                name = o.optString("name"),
+                                description = o.optString("description"),
+                                source = o.optString("source"),
+                                path = o.optString("path"),
+                            )
+                        }
+                    }
+                    val errors = mutableListOf<String>()
+                    json.optJSONArray("errors")?.let { arr ->
+                        for (i in 0 until arr.length()) arr.optString(i).takeIf { it.isNotBlank() }?.let { errors += it }
+                    }
+                    _extensions.value = ExtensionState(plugins, skills, errors, false)
+                } else {
+                    _extensions.update { it.copy(loading = false, errors = listOf("读取失败：${response.code}")) }
+                }
+            } catch (t: Throwable) {
+                _extensions.update { it.copy(loading = false, errors = listOf(t.message ?: "读取失败")) }
+            }
+        }
+    }
+
+    fun setPluginEnabled(id: String, enabled: Boolean, onDone: (String?) -> Unit) {
+        val ready = currentReady ?: return onDone("引擎未就绪")
+        scope.launch {
+            try {
+                val response = request(
+                    ready,
+                    "POST",
+                    "/v1/extensions/plugin",
+                    JSONObject().put("id", id).put("enabled", enabled),
+                )
+                if (response.code == 200) {
+                    refreshExtensions()
+                    onDone(null)
+                } else {
+                    onDone(response.json?.optString("error")?.takeIf { it.isNotBlank() } ?: "切换失败：${response.code}")
+                }
+            } catch (t: Throwable) {
+                onDone(t.message)
+            }
+        }
+    }
+
     fun setPermission(preset: String) {
         val ready = currentReady ?: return
         val sid = sessionId ?: return
@@ -256,20 +328,31 @@ object ChatController {
     }
 
     /** 返回 true 表示请求已发出；用户消息通过 WebSocket 事件回来。 */
-    fun send(text: String): Boolean {
+    fun send(text: String, attachments: List<AttachmentPayload> = emptyList()): Boolean {
         val ready = currentReady ?: return false
         val sid = sessionId ?: return false
         if (!_state.value.connected) return false
+        if (text.isBlank() && attachments.isEmpty()) return false
         _state.update { it.copy(error = null) }
         val requestId = UUID.randomUUID().toString()
         scope.launch {
             try {
+                val attachArray = JSONArray()
+                for (item in attachments) {
+                    attachArray.put(
+                        JSONObject()
+                            .put("name", item.name)
+                            .put("mimeType", item.mimeType)
+                            .put("data", item.base64),
+                    )
+                }
                 val response = request(
                     ready,
                     "POST",
                     "/v1/sessions/${URLEncoder.encode(sid, "UTF-8")}/prompt",
                     JSONObject()
                         .put("text", text)
+                        .put("attachments", attachArray)
                         .put("requestId", requestId),
                     attempts = 3,
                 )
@@ -807,7 +890,8 @@ object ChatController {
                 val reasoning = obj.optString("reasoning")
                 val usage = usageFromJson(obj.optJSONObject("usage"))
                 val interrupted = obj.optBoolean("interrupted", false)
-                _state.update { it.copy(retryStatus = null) }
+                val usageUpdate = buildContextUsage(usage, obj.optJSONObject("contextPressure"))
+                _state.update { it.copy(retryStatus = null, contextUsage = usageUpdate ?: it.contextUsage) }
                 if (finalText.isBlank() && reasoning.isBlank()) removeStreaming()
                 else finalizeAssistant(finalText, reasoning, usage, interrupted)
             }
@@ -914,6 +998,25 @@ object ChatController {
 
     private fun append(item: ChatItem) {
         _state.update { it.copy(messages = it.messages + item) }
+    }
+
+    fun appendNotice(message: String) {
+        if (message.isNotBlank()) append(ChatItem.Notice(newId(), message))
+    }
+
+    private fun buildContextUsage(usage: TokenUsage?, pressure: JSONObject?): ContextUsage? {
+        if (usage == null && pressure == null) return null
+        val input = usage?.inputTokens ?: 0
+        val output = usage?.outputTokens ?: 0
+        val pressureTokens = pressure?.optInt("pressureTokens", 0) ?: 0
+        val window = pressure?.optInt("contextWindow", 0) ?: 0
+        return ContextUsage(
+            inputTokens = input,
+            outputTokens = output,
+            totalTokens = usage?.totalTokens ?: (input + output),
+            pressureTokens = pressureTokens,
+            contextWindow = window,
+        )
     }
 
     private fun handleInteractionRequest(obj: JSONObject) {

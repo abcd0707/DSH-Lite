@@ -118,6 +118,45 @@ data class ChatUiState(
     val permissionCatalog: PermissionCatalog? = null,
     val permissionPreset: String? = null,
     val interactions: List<ChatInteraction> = emptyList(),
+    val contextUsage: ContextUsage? = null,
+)
+
+data class ContextUsage(
+    val inputTokens: Int = 0,
+    val outputTokens: Int = 0,
+    val totalTokens: Int = 0,
+    val pressureTokens: Int = 0,
+    val contextWindow: Int = 0,
+)
+
+data class PluginItem(
+    val id: String,
+    val name: String,
+    val description: String = "",
+    val version: String = "",
+    val enabled: Boolean = true,
+    val readOnly: Boolean = false,
+)
+
+data class SkillItem(
+    val name: String,
+    val description: String = "",
+    val source: String = "",
+    val path: String = "",
+)
+
+data class ExtensionState(
+    val plugins: List<PluginItem> = emptyList(),
+    val skills: List<SkillItem> = emptyList(),
+    val errors: List<String> = emptyList(),
+    val loading: Boolean = false,
+)
+
+data class AttachmentPayload(
+    val name: String,
+    val mimeType: String,
+    val base64: String,
+    val size: Long,
 )
 
 fun usageFromJson(o: JSONObject?): TokenUsage? {

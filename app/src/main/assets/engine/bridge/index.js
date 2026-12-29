@@ -9,6 +9,8 @@
 export const name = 'dsh-lite-bridge';
 
 import path from 'node:path';
+import * as nodeFsPromises from 'node:fs/promises';
+import * as nodeFsSync from 'node:fs';
 
 const CUSTOM_CHANNEL_IDLE_TIMEOUT_MS = 60_000;
 
@@ -187,6 +189,131 @@ export function apply(ctx) {
         return originalSpawn({ ...spec, argv: [process.execPath, rgShim, argv[0], ...next], env });
       };
     }
+
+    // 在设置里管理已安装的插件与技能：从 DSH 安装目录与 profile 补丁读取，
+    // 不依赖 Cordis 内部服务注入顺序，保证任何 profile 下都能稳定列出。
+    const fsp = nodeFsPromises;
+    const fsSync = nodeFsSync;
+    const nodePath = path;
+    const dshRoot = '/opt/dsh/node_modules/@deepseek-ai';
+    const profilePatch = '/root/.dsh/profiles/web/cordis.patch.yml';
+    const userSkillsDir = '/root/work/.dsh/skills';
+
+    function parseFrontMatter(text) {
+      const match = /^---\r?\n([\s\S]*?)\r?\n---/.exec(text);
+      if (!match) return {};
+      const out = {};
+      for (const line of match[1].split(/\r?\n/)) {
+        const kv = /^(name|description):\s*(.+)$/.exec(line.trim());
+        if (kv) out[kv[1]] = kv[2].trim().replace(/^['"]|['"]$/g, '');
+      }
+      return out;
+    }
+
+    async function collectSkills(dir, source, out) {
+      let entries;
+      try { entries = await fsp.readdir(dir, { withFileTypes: true }); } catch { return; }
+      for (const entry of entries) {
+        if (entry.isDirectory()) {
+          await collectSkills(nodePath.join(dir, entry.name), source, out);
+        } else if (entry.name === 'SKILL.md') {
+          const file = nodePath.join(dir, entry.name);
+          try {
+            const text = await fsp.readFile(file, 'utf8');
+            const meta = parseFrontMatter(text);
+            const name = meta.name || nodePath.basename(nodePath.dirname(file));
+            if (!out.some((item) => item.name === name)) {
+              out.push({
+                name,
+                description: meta.description || '',
+                source,
+                path: file,
+              });
+            }
+          } catch {}
+        }
+      }
+    }
+
+    globalThis.__dshLiteExt = {
+      async listPlugins() {
+        const disabled = new Set();
+        try {
+          const text = await fsp.readFile(profilePatch, 'utf8');
+          for (const match of text.matchAll(/^\s*-\s*id:\s*([^\s#]+)[\s\S]*?disabled:\s*true/gm)) {
+            disabled.add(match[1]);
+          }
+          for (const match of text.matchAll(/^\s*-\s*id:\s*([^\s#]+)\s*\n\s*disabled:\s*true/gm)) {
+            disabled.add(match[1]);
+          }
+        } catch {}
+        const seen = new Set();
+        const plugins = [];
+        try {
+          const pkgs = await fsp.readdir(dshRoot, { withFileTypes: true });
+          for (const pkg of pkgs) {
+            if (!pkg.isDirectory() || !pkg.name.startsWith('dsh-')) continue;
+            const dir = nodePath.join(dshRoot, pkg.name);
+            let manifest = {};
+            try { manifest = JSON.parse(await fsp.readFile(nodePath.join(dir, 'package.json'), 'utf8')); } catch {}
+            let hasPatch = false;
+            try { fsSync.accessSync(nodePath.join(dir, 'cordis.patch.yml')); hasPatch = true; } catch {}
+            if (!manifest.name || (!hasPatch && !manifest.dependencies?.['@deepseek-ai/cordis'])) continue;
+            const id = pkg.name;
+            if (seen.has(id)) continue;
+            seen.add(id);
+            plugins.push({
+              id,
+              name: manifest.name,
+              description: manifest.description || '',
+              version: manifest.version || '',
+              enabled: !disabled.has(id),
+              readOnly: false,
+              patch: nodePath.join(dir, 'cordis.patch.yml'),
+            });
+          }
+        } catch {}
+        return plugins.sort((a, b) => a.name.localeCompare(b.name));
+      },
+      async setPluginEnabled(id, enabled) {
+        const list = await this.listPlugins();
+        const row = list.find((item) => item.id === id || item.name === id);
+        if (!row) throw new Error('未找到插件：' + id);
+        if (!row.patch) throw new Error('该插件没有补丁文件，无法切换');
+        let text = '';
+        try { text = await fsp.readFile(profilePatch, 'utf8'); } catch {}
+        const lines = text.split('\n');
+        const start = lines.findIndex((line) => /^\s*-\s*id:\s*/.test(line) &&
+          line.split(/id:\s*/)[1]?.trim() === row.id);
+        let end = start + 1;
+        if (start >= 0) {
+          while (end < lines.length && !/^\s*-\s*id:\s*|^\s*-\s*insert:/.test(lines[end])) end++;
+          const slice = lines.slice(start, end);
+          const disabledIdx = slice.findIndex((line) => /^\s*disabled:/.test(line));
+          if (!enabled) {
+            if (disabledIdx >= 0) slice[disabledIdx] = '  disabled: true';
+            else slice.splice(1, 0, '  disabled: true');
+          } else if (disabledIdx >= 0) {
+            slice.splice(disabledIdx, 1);
+          }
+          lines.splice(start, end - start, ...slice);
+        } else if (!enabled) {
+          lines.push(`- id: ${row.id}`, '  disabled: true', '');
+        }
+        await fsp.mkdir(nodePath.dirname(profilePatch), { recursive: true });
+        await fsp.writeFile(profilePatch, lines.join('\n'));
+        return { ok: true, requiresRestart: true };
+      },
+      async listSkills() {
+        const skills = [];
+        for (const [dir, source] of [
+          [dshRoot, 'DSH 内置'],
+          [userSkillsDir, '用户技能'],
+        ]) await collectSkills(dir, source, skills);
+        return skills.sort((a, b) => a.name.localeCompare(b.name));
+      },
+    };
+    console.error('[dsh-lite-bridge] attached plugin + skill management');
 
     if (settings) {
       setTimeout(() => normalizeCustomChannelTimeouts(settings), 0);

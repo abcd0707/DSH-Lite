@@ -1,5 +1,8 @@
 package com.example.dshlite
 
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -38,12 +41,17 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import java.io.ByteArrayOutputStream
 import kotlinx.coroutines.flow.collect
 import ui.feice.mochi.basic.MochiButton
 import ui.feice.mochi.basic.MochiButtonStyle
 import ui.feice.mochi.basic.MochiChip
 import ui.feice.mochi.basic.MochiProgressRing
 import ui.feice.mochi.basic.MochiTextField
+import ui.feice.mochi.basic.MochiSheet
+import ui.feice.mochi.basic.MochiSheetContent
+import ui.feice.mochi.basic.MochiSheetHeader
+import ui.feice.mochi.basic.rememberMochiSheetState
 import ui.feice.mochi.basic.Text as MochiText
 import ui.feice.mochi.theme.MochiDefaults
 import ui.feice.mochi.theme.MochiTheme
@@ -64,6 +72,16 @@ fun ChatScreen(
     var showPicker by remember { mutableStateOf(false) }
     var showPermissionPicker by remember { mutableStateOf(false) }
     var showEffortPicker by remember { mutableStateOf(false) }
+    var showAttachMenu by remember { mutableStateOf(false) }
+    var attachments by remember { mutableStateOf<List<AttachmentPayload>>(emptyList()) }
+    val onAttachmentsPicked: (List<Uri>) -> Unit = { uris ->
+        if (uris.isNotEmpty()) {
+            val added = uris.mapNotNull { uri -> readAttachment(context, uri) }
+            attachments = attachments + added
+        }
+    }
+    val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.GetMultipleContents(), onAttachmentsPicked)
+    val imagePicker = rememberLauncherForActivityResult(ActivityResultContracts.GetMultipleContents(), onAttachmentsPicked)
     // 用户上滑查看历史时暂停自动跟随，避免模型流式输出把视野一直拽回底部。
     var stickToBottom by remember { mutableStateOf(true) }
     var lastFirstIndex by remember { mutableIntStateOf(0) }
@@ -114,25 +132,31 @@ fun ChatScreen(
                     modifier = Modifier.padding(start = 6.dp),
                 )
                 Spacer(Modifier.weight(1f))
-                MochiButton(
-                    onClick = { ChatController.newSession() },
-                    // 连接断了但引擎还在时也允许开新会话，避免旧会话无法 follow 时卡死。
-                    enabled = ready != null && !chat.running,
-                    style = MochiButtonStyle.Text,
+                // 悬浮胶囊操作组：新对话 / 历史 / 设置
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(MochiTheme.colorScheme.surfaceContainerHigh)
+                        .padding(horizontal = 4.dp, vertical = 3.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
-                    MochiText("新对话")
-                }
-                MochiButton(
-                    onClick = onOpenSessions,
-                    style = MochiButtonStyle.Text,
-                ) {
-                    MochiText("历史")
-                }
-                MochiButton(
-                    onClick = onOpenSettings,
-                    style = MochiButtonStyle.Text,
-                ) {
-                    MochiText("设置")
+                    CapsuleAction(
+                        icon = R.drawable.ic_new_chat,
+                        label = "新对话",
+                        enabled = !chat.running,
+                        onClick = { ChatController.newSession() },
+                    )
+                    CapsuleAction(
+                        icon = R.drawable.ic_sessions,
+                        label = "历史",
+                        onClick = onOpenSessions,
+                    )
+                    CapsuleAction(
+                        icon = R.drawable.ic_settings,
+                        label = "设置",
+                        onClick = onOpenSettings,
+                    )
                 }
             }
 
@@ -195,9 +219,17 @@ fun ChatScreen(
                 onOpenModelChannels = onOpenModelChannels,
                 onOpenPermissionPicker = { showPermissionPicker = true },
                 onOpenEffortPicker = { showEffortPicker = true },
+                onPickAttachments = { showAttachMenu = true },
+                onPickImages = { imagePicker.launch("image/*") },
+                onPickFiles = { filePicker.launch("*/*") },
+                attachments = attachments,
+                onRemoveAttachment = { index -> attachments = attachments.filterIndexed { i, _ -> i != index } },
                 onSend = {
                     val text = input.trim()
-                    if (text.isNotEmpty() && ChatController.send(text)) input = ""
+                    if ((text.isNotEmpty() || attachments.isNotEmpty()) && ChatController.send(text, attachments)) {
+                        input = ""
+                        attachments = emptyList()
+                    }
                 },
                 onStop = { ChatController.stop() },
                 onReconnect = {
@@ -247,6 +279,63 @@ fun ChatScreen(
             showEffortPicker = false
         }
     }
+    if (showAttachMenu) {
+        MochiSheet(
+            rememberMochiSheetState().also { it.show() },
+            onDismiss = { showAttachMenu = false },
+        ) {
+            MochiSheetHeader("添加附件")
+            MochiSheetContent {
+                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    MochiButton(
+                        onClick = { showAttachMenu = false; imagePicker.launch("image/*") },
+                        style = MochiButtonStyle.Tonal,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) { MochiText("发送图片") }
+                    MochiButton(
+                        onClick = { showAttachMenu = false; filePicker.launch("*/*") },
+                        style = MochiButtonStyle.Tonal,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) { MochiText("发送文件") }
+                }
+            }
+        }
+    }
+}
+
+private fun formatTokenCount(value: Int): String = when {
+    value >= 1_000_000 -> String.format(java.util.Locale.US, "%.1fM", value / 1_000_000.0)
+    value >= 1_000 -> String.format(java.util.Locale.US, "%.1fk", value / 1_000.0)
+    else -> value.toString()
+}
+
+@Composable
+private fun CapsuleAction(
+    icon: Int,
+    label: String,
+    enabled: Boolean = true,
+    onClick: () -> Unit,
+) {
+    val colors = MochiTheme.colorScheme
+    Row(
+        modifier = Modifier
+            .clip(RoundedCornerShape(999.dp))
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        AppIcon(
+            icon,
+            if (enabled) colors.onSurface else colors.onSurfaceVariant.copy(alpha = 0.4f),
+            size = 17.dp,
+        )
+        MochiText(
+            label,
+            style = MochiTheme.textStyles.footnote,
+            color = if (enabled) colors.onSurface else colors.onSurfaceVariant.copy(alpha = 0.4f),
+        )
+    }
 }
 
 @Composable
@@ -261,6 +350,11 @@ private fun ChatComposer(
     onOpenModelChannels: () -> Unit,
     onOpenPermissionPicker: () -> Unit,
     onOpenEffortPicker: () -> Unit,
+    onPickAttachments: () -> Unit,
+    onPickImages: () -> Unit,
+    onPickFiles: () -> Unit,
+    attachments: List<AttachmentPayload>,
+    onRemoveAttachment: (Int) -> Unit,
     onSend: () -> Unit,
     onStop: () -> Unit,
     onReconnect: () -> Unit,
@@ -273,6 +367,24 @@ private fun ChatComposer(
             .padding(horizontal = 12.dp, vertical = 6.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
+        // 上下文已用 / 累计 token 用量
+        chat.contextUsage?.let { usage ->
+            val used = usage.pressureTokens.takeIf { it > 0 } ?: usage.totalTokens
+            val label = when {
+                usage.contextWindow > 0 -> "上下文 ${formatTokenCount(used)} / ${formatTokenCount(usage.contextWindow)}"
+                used > 0 -> "上下文已用 ${formatTokenCount(used)}"
+                else -> null
+            }
+            if (label != null) {
+                MochiText(
+                    label + " · 输入 ${formatTokenCount(usage.inputTokens)} / 输出 ${formatTokenCount(usage.outputTokens)}",
+                    style = MochiTheme.textStyles.footnote,
+                    color = colors.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
         if (running) {
             val activeTool = chat.messages.lastOrNull { it is ChatItem.Tool && it.status == ToolStatus.RUNNING } as? ChatItem.Tool
             val statusText = chat.retryStatus
@@ -370,11 +482,56 @@ private fun ChatComposer(
             }
         }
 
+        if (attachments.isNotEmpty()) {
+            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                attachments.forEachIndexed { index, item ->
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(colors.surfaceContainerHigh)
+                            .padding(horizontal = 8.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        MochiText(
+                            item.name + " · ${item.size / 1024} KB",
+                            style = MochiTheme.textStyles.footnote,
+                            color = colors.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                        MochiText(
+                            "✕",
+                            style = MochiTheme.textStyles.footnote,
+                            color = colors.error,
+                            modifier = Modifier.clickable { onRemoveAttachment(index) },
+                        )
+                    }
+                }
+            }
+        }
         Row(
             Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.Bottom,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(MochiTheme.colorScheme.surfaceContainerHigh)
+                    .clickable(enabled = canChat && !running, onClick = onPickAttachments)
+                    .padding(10.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                AppIcon(
+                    R.drawable.ic_add,
+                    if (canChat && !running) MochiTheme.colorScheme.onSurface
+                    else MochiTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f),
+                    size = 22.dp,
+                )
+            }
             MochiTextField(
                 value = input,
                 onValueChange = onInputChange,
@@ -403,6 +560,34 @@ private fun ChatComposer(
                 }
             }
         }
+    }
+}
+
+private fun readAttachment(context: android.content.Context, uri: Uri): AttachmentPayload? {
+    return try {
+        val name = queryDisplayName(context, uri) ?: "attachment"
+        val mime = context.contentResolver.getType(uri) ?: "application/octet-stream"
+        val bytes = context.contentResolver.openInputStream(uri)?.use { input ->
+            val out = ByteArrayOutputStream()
+            input.copyTo(out)
+            out.toByteArray()
+        } ?: return null
+        if (bytes.isEmpty() || bytes.size > 8 * 1024 * 1024) return null
+        AttachmentPayload(
+            name = name,
+            mimeType = mime,
+            base64 = android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP),
+            size = bytes.size.toLong(),
+        )
+    } catch (_: Throwable) {
+        null
+    }
+}
+
+private fun queryDisplayName(context: android.content.Context, uri: Uri): String? {
+    return context.contentResolver.query(uri, null, null, null, null)?.use { cursor ->
+        val idx = cursor.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME)
+        if (idx >= 0 && cursor.moveToFirst()) cursor.getString(idx) else null
     }
 }
 

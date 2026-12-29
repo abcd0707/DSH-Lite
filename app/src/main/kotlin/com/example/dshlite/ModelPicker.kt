@@ -122,29 +122,27 @@ fun ModelPickerSheet(
             }
 
             val selectedModel = pending?.let { catalog.find(it) }
+
             if (selectedModel != null && selectedModel.efforts.size >= 2) {
                 MochiText(
-                    "思考档位",
+                    "思考深度",
                     style = MochiTheme.textStyles.subhead,
                     color = colors.onSurfaceVariant,
                 )
                 val efforts = selectedModel.efforts
-                val index = efforts.indexOfFirst { it.id == pending?.reasoningEffort }.coerceAtLeast(0)
                 MochiSegmentedControl(
-                    selectedIndex = index,
+                    selectedIndex = efforts.indexOfFirst { it.id == pending?.reasoningEffort }.coerceAtLeast(0),
                     onSelect = { i ->
                         val sel = pending ?: return@MochiSegmentedControl
                         val effort = efforts.getOrNull(i)?.id ?: return@MochiSegmentedControl
                         val next = sel.copy(reasoningEffort = effort)
                         pending = next
                         onSelect(next)
-                        onDismiss()
                     },
                     items = efforts.map { it.name }.toImmutableList(),
                     modifier = Modifier.fillMaxWidth(),
                 )
             }
-
             MochiButton(
                 onClick = {
                     onManage()

@@ -132,7 +132,7 @@ fun DeliverableRow(item: ChatItem.Deliverable, context: Context) {
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        MochiText("📄", style = MochiTheme.textStyles.titleMedium)
+        AppIcon(R.drawable.ic_file, colors.primary, size = 22.dp)
         Column(Modifier.weight(1f)) {
             MochiText(
                 name,
@@ -149,7 +149,7 @@ fun DeliverableRow(item: ChatItem.Deliverable, context: Context) {
                 overflow = TextOverflow.Ellipsis,
             )
         }
-        MochiText("打开 ↗", style = MochiTheme.textStyles.footnote, color = colors.primary)
+        AppIcon(R.drawable.ic_send, colors.primary, size = 18.dp)
     }
 }
 
@@ -399,6 +399,12 @@ fun ToolCard(tool: ChatItem.Tool) {
     var expanded by remember(tool.id) { mutableStateOf(tool.status == ToolStatus.FAILED) }
     LaunchedEffect(tool.status) {
         if (tool.status == ToolStatus.FAILED) expanded = true
+    }
+    // 连续调用工具时自动收起已成功的工具详情，避免长列表占据视野。
+    LaunchedEffect(tool.status) {
+        if (tool.status == ToolStatus.SUCCEEDED && expanded && !tool.name.startsWith("todo")) {
+            expanded = false
+        }
     }
     val statusColor = when (tool.status) {
         ToolStatus.RUNNING -> colors.onSurfaceVariant

@@ -219,6 +219,7 @@ fun EngineScreen(
                 },
             )
             MochiListRow(
+                leading = { AppIcon(R.drawable.ic_engine, MochiTheme.colorScheme.primary) },
                 title = "GPU 路径诊断",
                 subtitle = "开启详细诊断并重启引擎，用于排查 GPU 不可用问题",
                 chevron = true,
@@ -233,6 +234,7 @@ fun EngineScreen(
                 },
             )
             MochiListRow(
+                leading = { AppIcon(R.drawable.ic_model, MochiTheme.colorScheme.primary) },
                 title = "GPU 后端",
                 value = "CSF · PanVK（默认）",
                 subtitle = "已默认启用 Mesa 26.3.1 通用 PanVK，直连 /dev/mali0；点此恢复默认配置并重启",
@@ -260,6 +262,7 @@ fun EngineScreen(
                 },
             )
             MochiListRow(
+                leading = { AppIcon(R.drawable.ic_file, MochiTheme.colorScheme.primary) },
                 title = "复制 GPU 诊断",
                 subtitle = "复制上次 GPU 路径诊断的完整结果",
                 chevron = true,

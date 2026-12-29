@@ -1,6 +1,14 @@
 package com.example.dshlite
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -32,6 +40,7 @@ private sealed interface AppScreen {
     data object Engine : AppScreen
     data object Background : AppScreen
     data object Sessions : AppScreen
+    data object Extensions : AppScreen
 }
 
 @Composable
@@ -83,6 +92,7 @@ fun DSHLiteApp() {
             AppScreen.Engine -> AppScreen.Settings
             AppScreen.Background -> AppScreen.Settings
             AppScreen.Sessions -> AppScreen.Chat
+            AppScreen.Extensions -> AppScreen.Settings
             else -> AppScreen.Chat
         }
     }
@@ -106,7 +116,21 @@ fun DSHLiteApp() {
         return
     }
 
-    when (current) {
+    val screenEasing = FastOutSlowInEasing
+    AnimatedContent(
+        targetState = current,
+        transitionSpec = {
+            (
+                fadeIn(animationSpec = tween(180, easing = screenEasing)) +
+                    scaleIn(initialScale = 0.98f, animationSpec = tween(220, easing = screenEasing))
+                ) togetherWith (
+                fadeOut(animationSpec = tween(120, easing = screenEasing)) +
+                    scaleOut(targetScale = 0.98f, animationSpec = tween(150, easing = screenEasing))
+                )
+        },
+        label = "screen-switch",
+    ) { target ->
+    when (target) {
         AppScreen.Setup -> SetupScreen(onDone = { screen = AppScreen.Chat })
         AppScreen.Chat -> ChatScreen(
             onOpenSettings = { screen = AppScreen.Settings },
@@ -125,6 +149,7 @@ fun DSHLiteApp() {
             },
             onOpenEngine = { screen = AppScreen.Engine },
             onOpenBackground = { screen = AppScreen.Background },
+            onOpenExtensions = { screen = AppScreen.Extensions },
         )
         AppScreen.ModelChannels -> ModelChannelsScreen(
             ready = runtime.ready,
@@ -138,17 +163,17 @@ fun DSHLiteApp() {
             onOpenEngine = { screen = AppScreen.Engine },
         )
         is AppScreen.ProviderDetail -> ProviderDetailScreen(
-            provider = current.provider,
+            provider = target.provider,
             ready = runtime.ready,
             onBack = { screen = AppScreen.ModelChannels },
             onEdit = {
-                formReturn = AppScreen.ProviderDetail(current.provider)
-                screen = AppScreen.ProviderForm(current.provider)
+                formReturn = AppScreen.ProviderDetail(target.provider)
+                screen = AppScreen.ProviderForm(target.provider)
             },
             onDeleted = { screen = AppScreen.ModelChannels },
         )
         is AppScreen.ProviderForm -> ProviderFormScreen(
-            initial = current.initial,
+            initial = target.initial,
             ready = runtime.ready,
             onBack = { screen = formReturn },
             onSaved = { screen = AppScreen.ModelChannels },
@@ -170,5 +195,9 @@ fun DSHLiteApp() {
             onBack = { screen = AppScreen.Chat },
             onOpenChat = { screen = AppScreen.Chat },
         )
+        AppScreen.Extensions -> ExtensionsScreen(
+            onBack = { screen = AppScreen.Settings },
+        )
+    }
     }
 }
