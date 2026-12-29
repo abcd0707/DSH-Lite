@@ -5,6 +5,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -30,8 +31,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.setValue
@@ -84,7 +85,6 @@ fun ChatScreen(
     val imagePicker = rememberLauncherForActivityResult(ActivityResultContracts.GetMultipleContents(), onAttachmentsPicked)
     // 用户上滑查看历史时暂停自动跟随，避免模型流式输出把视野一直拽回底部。
     var stickToBottom by remember { mutableStateOf(true) }
-    var lastFirstIndex by remember { mutableIntStateOf(0) }
     // 发送消息走 HTTP，不依赖事件 WebSocket；WS 断开时仍可继续发送并触发重连。
     val canChat = runtime.phase == Phase.RUNNING && ready != null &&
         chat.modelReady == true && chat.sessionId != null
@@ -100,14 +100,27 @@ fun ChatScreen(
     LaunchedEffect(ready?.port, ready?.token) {
         if (ready == null) ChatController.engineUnavailable() else ChatController.attach(ready)
     }
+    // 用户主动拖动列表才暂停自动跟随；程序 scrollToItem 不会触发 DragInteraction。
     LaunchedEffect(listState) {
-        snapshotFlow { listState.firstVisibleItemIndex }.collect { index ->
-            // 程序自动跟随只会向下（index 增大）；index 变小说明用户向上滚动。
-            if (index < lastFirstIndex) stickToBottom = false
-            lastFirstIndex = index
-            if (!listState.canScrollForward) stickToBottom = true
+        listState.interactionSource.interactions.collect { interaction ->
+            when (interaction) {
+                is DragInteraction.Start -> stickToBottom = false
+                is DragInteraction.Stop, is DragInteraction.Cancel -> {
+                    if (!listState.canScrollForward) stickToBottom = true
+                }
+            }
         }
     }
+    // 只有用户发新消息（或开启新一轮生成）时恢复跟随，避免流式输出把手动上滑的视野拽回底部。
+    var lastUserMsgCount by remember { mutableIntStateOf(0) }
+    LaunchedEffect(chat.messages) {
+        val userCount = chat.messages.count { it is ChatItem.User }
+        if (userCount > lastUserMsgCount) {
+            lastUserMsgCount = userCount
+            stickToBottom = true
+        }
+    }
+    LaunchedEffect(chat.sessionId) { stickToBottom = true }
     LaunchedEffect(chat.messages) {
         if (stickToBottom && chat.messages.isNotEmpty()) {
             runCatching { listState.scrollToItem(chat.messages.lastIndex) }

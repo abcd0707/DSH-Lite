@@ -11,6 +11,7 @@ export PATH
 export HOME=/root
 export TMPDIR=/tmp
 export DSH_HOME=/root/.dsh
+export PATH="/usr/local/bin:/usr/bin:/bin:$PATH"
 
 # 仅在诊断标记存在时输出 GPU 路径信息（用 /run/app/gpu-diag 触发，避免正常启动刷屏）。
 # 注意：NR_DEBUG 只传给诊断脚本本身，绝不 export 给主引擎进程，

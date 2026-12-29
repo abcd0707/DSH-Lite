@@ -10,7 +10,7 @@ const RUN_DIR = '/run/app';
 const READY = `${RUN_DIR}/ready.json`;
 const HEARTBEAT = `${RUN_DIR}/heartbeat`;
 const API = 1;
-const BRIDGE = 'm2.3-0.1.0';
+const BRIDGE = 'm2.3-0.2.0';
 const DSH_PKG = '/opt/dsh/node_modules/@deepseek-ai/dsh/package.json';
 const START_TIMEOUT_MS = 100_000;
 const PI_AI_NS = 'llm-pi-ai';
@@ -835,6 +835,111 @@ async function handleHttp(req, res) {
     }
     return;
   }
+  // 内置文件管理器：列出/读取/删除/创建目录，限制在 /root/work 与 /sdcard 之内。
+  const fmBase = '/v1/files';
+  if (pathname === fmBase && req.method === 'GET') {
+    const fsp = await import('node:fs/promises');
+    const nodePath = await import('node:path');
+    const requested = url.searchParams.get('path') || '/root/work';
+    const root = nodePath.resolve('/root/work');
+    const target = nodePath.resolve(requested);
+    const allowed = target === root || target.startsWith(root + '/') ||
+      target === '/sdcard' || target.startsWith('/sdcard/');
+    if (!allowed) {
+      send(res, 403, { error: 'forbidden' });
+      return;
+    }
+    try {
+      const entries = await fsp.readdir(target, { withFileTypes: true });
+      const items = entries.map((e) => ({
+        name: e.name,
+        path: nodePath.join(target, e.name),
+        directory: e.isDirectory(),
+        size: e.isFile() ? Number(e.size || 0) : 0,
+      })).sort((a, b) => (a.directory === b.directory ? a.name.localeCompare(b.name) : a.directory ? -1 : 1));
+      send(res, 200, { path: target, entries: items });
+    } catch (error) {
+      send(res, 400, { error: String(error?.message || error) });
+    }
+    return;
+  }
+  if (pathname === fmBase + '/delete' && req.method === 'POST') {
+    const fsp = await import('node:fs/promises');
+    const nodePath = await import('node:path');
+    const body = await readJsonBody(req);
+    const target = nodePath.resolve(String(body?.path || ''));
+    const allowed = target.startsWith('/root/work/') || target.startsWith('/sdcard/');
+    if (!allowed || target === '/root/work' || target === '/sdcard') {
+      send(res, 403, { error: 'forbidden' });
+      return;
+    }
+    try {
+      await fsp.rm(target, { recursive: true, force: true });
+      send(res, 200, { ok: true });
+    } catch (error) {
+      send(res, 400, { error: String(error?.message || error) });
+    }
+    return;
+  }
+  if (pathname === fmBase + '/mkdir' && req.method === 'POST') {
+    const fsp = await import('node:fs/promises');
+    const nodePath = await import('node:path');
+    const body = await readJsonBody(req);
+    const target = nodePath.resolve(String(body?.path || ''));
+    const allowed = (target === '/root/work' || target.startsWith('/root/work/')) &&
+      target !== '/root/work';
+    if (!allowed) {
+      send(res, 403, { error: 'forbidden' });
+      return;
+    }
+    try {
+      await fsp.mkdir(target, { recursive: true });
+      send(res, 200, { ok: true });
+    } catch (error) {
+      send(res, 400, { error: String(error?.message || error) });
+    }
+    return;
+  }
+  if (pathname === fmBase + '/read' && req.method === 'GET') {
+    const fsp = await import('node:fs/promises');
+    const nodePath = await import('node:path');
+    const target = nodePath.resolve(url.searchParams.get('path') || '');
+    const allowed = target.startsWith('/root/work/') || target.startsWith('/sdcard/');
+    if (!allowed) {
+      send(res, 403, { error: 'forbidden' });
+      return;
+    }
+    try {
+      const stat = await fsp.stat(target);
+      if (stat.size > 512 * 1024) {
+        send(res, 413, { error: 'file_too_large' });
+        return;
+      }
+      const content = await fsp.readFile(target, 'utf8');
+      send(res, 200, { path: target, content });
+    } catch (error) {
+      send(res, 400, { error: String(error?.message || error) });
+    }
+    return;
+  }
+  if (pathname === fmBase + '/write' && req.method === 'POST') {
+    const fsp = await import('node:fs/promises');
+    const nodePath = await import('node:path');
+    const body = await readJsonBody(req);
+    const target = nodePath.resolve(String(body?.path || ''));
+    if (!target.startsWith('/root/work/')) {
+      send(res, 403, { error: 'forbidden' });
+      return;
+    }
+    try {
+      await fsp.mkdir(nodePath.dirname(target), { recursive: true });
+      await fsp.writeFile(target, Buffer.from(String(body?.base64 || ''), 'base64'));
+      send(res, 200, { ok: true, path: target });
+    } catch (error) {
+      send(res, 400, { error: String(error?.message || error) });
+    }
+    return;
+  }
 
   if (pathname === '/v1/providers') {
     const bridge = getBridge();
@@ -934,16 +1039,32 @@ async function handleHttp(req, res) {
       send(res, 400, { error: 'empty_discovery', message: '需要 provider 或 Base URL' });
       return;
     }
-    const discovered = await bridge.llm.discoverModels(PI_AI_NS, request, AbortSignal.timeout(30000));
-    send(res, 200, {
-      models: discovered.map((model) => ({
-        id: model.id,
-        ...(model.name === undefined ? {} : { name: model.name }),
-        ...(model.contextWindow === undefined ? {} : { contextWindow: model.contextWindow }),
-        ...(model.maxTokens === undefined ? {} : { maxTokens: model.maxTokens }),
-        ...(model.inputModalities === undefined ? {} : { input: model.inputModalities }),
-      })),
-    });
+    try {
+      const discovered = await bridge.llm.discoverModels(PI_AI_NS, request, AbortSignal.timeout(30000));
+      if (discovered.length === 0) {
+        send(res, 200, {
+          models: [],
+          error: `端点 ${request.baseURL}/models 返回了空的模型列表（HTTP 200），请检查服务端是否启用了模型`,
+          code: 'EMPTY_MODEL_LIST',
+        });
+        return;
+      }
+      send(res, 200, {
+        models: discovered.map((model) => ({
+          id: model.id,
+          ...(model.name === undefined ? {} : { name: model.name }),
+          ...(model.contextWindow === undefined ? {} : { contextWindow: model.contextWindow }),
+          ...(model.maxTokens === undefined ? {} : { maxTokens: model.maxTokens }),
+          ...(model.inputModalities === undefined ? {} : { input: model.inputModalities }),
+        })),
+      });
+    } catch (error) {
+      // 把真实失败原因（连不上 / 401 / 404 / JSON 错误）回传给 App，
+      // 避免只显示笼统的「没有发现模型」而无法定位。
+      const message = String(error?.message || error);
+      const code = String(error?.code || 'DISCOVERY_FAILED');
+      send(res, 200, { models: [], error: message, code });
+    }
     return;
   }
 

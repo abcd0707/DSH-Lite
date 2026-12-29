@@ -58,11 +58,11 @@ import ui.feice.mochi.theme.MochiTheme
  * 把 guest 绝对路径映射到 App 私有 rootfs 里的真实文件，并用 ACTION_VIEW
  * 弹出系统「用其他应用打开」选择面板。
  */
-private fun openDeliverable(context: Context, guestPath: String) {
+private fun resolveDeliverableFile(context: Context, guestPath: String): File? {
     val normalized = guestPath.trim().trimStart('/')
     if (normalized.isEmpty() || normalized.startsWith("..")) {
         Toast.makeText(context, "无效的文件路径", Toast.LENGTH_SHORT).show()
-        return
+        return null
     }
     val paths = RuntimePaths(context)
     val hostFile = File(paths.rootfsDir, normalized)
@@ -73,8 +73,35 @@ private fun openDeliverable(context: Context, guestPath: String) {
     }
     if (file == null || !file.isFile) {
         Toast.makeText(context, "文件已不存在：$guestPath", Toast.LENGTH_SHORT).show()
-        return
+        return null
     }
+    return file
+}
+
+/** 把交付文件保存到手机公共下载目录，绕开 /sdcard 工具写入限制。 */
+private fun saveDeliverableToDownloads(context: Context, guestPath: String) {
+    val file = resolveDeliverableFile(context, guestPath) ?: return
+    val downloads = android.os.Environment.getExternalStoragePublicDirectory(
+        android.os.Environment.DIRECTORY_DOWNLOADS,
+    )
+    val dest = File(downloads, file.name)
+    runCatching {
+        downloads.mkdirs()
+        file.inputStream().use { input -> dest.outputStream().use { output -> input.copyTo(output) } }
+        val values = android.content.ContentValues().apply {
+            put(android.provider.MediaStore.Downloads.DISPLAY_NAME, file.name)
+            put(android.provider.MediaStore.Downloads.MIME_TYPE, guessMimeType(file.name))
+            put(android.provider.MediaStore.Downloads.RELATIVE_PATH, android.os.Environment.DIRECTORY_DOWNLOADS)
+        }
+        context.contentResolver.insert(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+        Toast.makeText(context, "已保存到下载目录：${dest.name}", Toast.LENGTH_LONG).show()
+    }.onFailure { error ->
+        Toast.makeText(context, "保存失败：${error.message ?: "未知错误"}", Toast.LENGTH_LONG).show()
+    }
+}
+
+private fun openDeliverable(context: Context, guestPath: String) {
+    val file = resolveDeliverableFile(context, guestPath) ?: return
     val uri = runCatching {
         FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
     }.getOrNull()
@@ -149,6 +176,12 @@ fun DeliverableRow(item: ChatItem.Deliverable, context: Context) {
                 overflow = TextOverflow.Ellipsis,
             )
         }
+        MochiText(
+            "保存",
+            style = MochiTheme.textStyles.footnote,
+            color = colors.primary,
+            modifier = Modifier.clickable { saveDeliverableToDownloads(context, item.path) },
+        )
         AppIcon(R.drawable.ic_send, colors.primary, size = 18.dp)
     }
 }

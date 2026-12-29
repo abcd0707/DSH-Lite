@@ -72,11 +72,14 @@ fun SetupScreen(
         }
     }
 
-    val installDone = started && runtime.installed && runtime.phase == Phase.READY &&
-        (runtime.progress?.fraction ?: 0f) >= 0.999f
+    // 安装完成（或引擎已就绪）即进入对话，不再依赖 progress 恰好到达 1.0，
+    // 避免解压日志已结束但进度未刷新时卡在「正在准备运行环境」。
+    val installDone = started && runtime.installed &&
+        (runtime.phase == Phase.READY || runtime.phase == Phase.RUNNING ||
+            (runtime.progress?.fraction ?: 0f) >= 0.999f)
     LaunchedEffect(installDone) {
         if (installDone) {
-            delay(1400)
+            delay(600)
             RuntimeController.start(context)
             onDone()
         }

@@ -41,6 +41,7 @@ private sealed interface AppScreen {
     data object Background : AppScreen
     data object Sessions : AppScreen
     data object Extensions : AppScreen
+    data object Files : AppScreen
 }
 
 @Composable
@@ -93,6 +94,7 @@ fun DSHLiteApp() {
             AppScreen.Background -> AppScreen.Settings
             AppScreen.Sessions -> AppScreen.Chat
             AppScreen.Extensions -> AppScreen.Settings
+            AppScreen.Files -> AppScreen.Settings
             else -> AppScreen.Chat
         }
     }
@@ -150,6 +152,7 @@ fun DSHLiteApp() {
             onOpenEngine = { screen = AppScreen.Engine },
             onOpenBackground = { screen = AppScreen.Background },
             onOpenExtensions = { screen = AppScreen.Extensions },
+            onOpenFiles = { screen = AppScreen.Files },
         )
         AppScreen.ModelChannels -> ModelChannelsScreen(
             ready = runtime.ready,
@@ -196,6 +199,9 @@ fun DSHLiteApp() {
             onOpenChat = { screen = AppScreen.Chat },
         )
         AppScreen.Extensions -> ExtensionsScreen(
+            onBack = { screen = AppScreen.Settings },
+        )
+        AppScreen.Files -> FileManagerScreen(
             onBack = { screen = AppScreen.Settings },
         )
     }

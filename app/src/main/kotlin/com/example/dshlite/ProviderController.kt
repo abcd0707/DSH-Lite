@@ -76,6 +76,8 @@ object ProviderController {
         if (apiKey.isNotBlank()) body.put("apiKey", apiKey)
         val response = BridgeClient.post(ready, "/v1/providers/discover", body, attempts = 3)
         if (response.code != 200) throw IllegalStateException(response.message())
+        val discoverError = response.json?.optString("error").orEmpty()
+        if (discoverError.isNotBlank()) throw IllegalStateException(discoverError)
         val models = mutableListOf<DiscoveredModel>()
         val array = response.json?.optJSONArray("models")
         if (array != null) {

@@ -24,6 +24,7 @@ fun SettingsHubScreen(
     onOpenEngine: () -> Unit,
     onOpenBackground: () -> Unit,
     onOpenExtensions: () -> Unit,
+    onOpenFiles: () -> Unit,
 ) {
     val runtime by RuntimeController.state.collectAsState()
     val context = LocalContext.current.applicationContext
@@ -75,6 +76,13 @@ fun SettingsHubScreen(
                 subtitle = "查看并切换已安装的 DSH 插件与技能",
                 chevron = true,
                 onClick = onOpenExtensions,
+            )
+            MochiListRow(
+                leading = { AppIcon(R.drawable.ic_file, MochiTheme.colorScheme.primary) },
+                title = "文件管理",
+                subtitle = "浏览 /root/work 与 /sdcard，支持上传、新建与删除",
+                chevron = true,
+                onClick = onOpenFiles,
             )
         }
         MochiListSection(header = "外观") {
