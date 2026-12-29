@@ -16,6 +16,7 @@ app/src/main/assets/runtime/
 app/src/main/assets/engine/runtime-extras.tar
 node_modules/
 runtime-build/rootfs*
+runtime-build/ubuntu-base-*.tar.gz
 runtime-build/husk
 runtime-build/husk-*
 runtime-build/husk-dist/
