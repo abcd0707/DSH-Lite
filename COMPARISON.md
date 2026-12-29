@@ -93,7 +93,7 @@ DSH Lite 的目标不是复制 DSH Go，而是验证一条不同的实现路线�
 - **Husk**：Apache-2.0。
 - **Mochi Compose**：Apache-2.0。
 - **DSH Go**：据其仓库采用 AGPL-3.0；本项目不包含其代码。
-- **DSH Lite 自有代码**：尚未选定开源许可证；在许可证确定前，默认保留所有权利。若要复用或再分发，请先联系作者。
+- **DSH Lite 自有代码**：MIT（见 [LICENSE](LICENSE)），允许复用、修改与再分发。
 
 ## English summary
 
