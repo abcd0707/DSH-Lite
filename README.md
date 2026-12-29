@@ -30,7 +30,7 @@ DSH Lite 是一个运行在 Android 上的本地 AI 编程智能体客户端。�
 - **模型渠道**：支持 DeepSeek API Key；支持自定义 OpenAI-compatible、OpenAI Responses、Anthropic Messages、Google Gemini 兼容渠道；支持发现模型、选择模型和设置新对话默认模型。
 - **恢复与重试**：网络请求失败会重试；WebSocket 断线会自动重连；引擎被后台重启后会尝试接管新实例并恢复最近的非空主会话。
 - **模型请求重试**：使用 DSH 自带的重试机制；自定义渠道会使用较短的流空闲超时，并在界面显示重试状态。
-- **GPU 支持（CSF 新代 Mali，默认启用）**：内置 Mesa 26.3.1 通用 PanVK，直连 `/dev/mali0` CSF UAPI，真机 Vulkan 队列提交实测通过；详见「GPU 支持」。
+- **GPU 支持（CSF 新代 Mali，默认启用）**：内置 Mesa 26.3.1 通用 PanVK，直连 `/dev/mali0` CSF UAPI；已在**天玑 9500（Mali-G1-Ultra MC12）**真机验证 Vulkan 设备枚举与队列提交全部跑通；详见「GPU 支持」。
 - **后台保活**：使用前台服务和常驻通知保持引擎与连接；设置页提供通知权限、忽略电池优化和系统后台设置入口，服务本身会做引擎 `/v1/meta` 健康检查并在无响应时自动重启。
 - **审批与提问**：工具越权时显示审批卡（允许一次/拒绝），`ask_user_question` 显示选项和自定义回答；设置会话权限时可选择权限档位，完全权限需要二次确认。
 - **会话管理**：会话列表、全文搜索、切换、重命名、归档/恢复；支持把所有会话日志导出为 ZIP，并从备份导入，导入时会停止并重启引擎。
@@ -81,12 +81,16 @@ preload 桥：127.0.0.1 HTTP + WebSocket
 
 ### 覆盖安装时的增量运行时
 
-已装好 rootfs 的设备不会在覆盖安装 APK 时重新解包整个 Ubuntu。`engine/runtime-extras.tar` 只携带增量依赖（约 81 MB），首次启动新版本时由 `RuntimeInstaller.syncEngine()` 解进现有 rootfs，并写入 `var/lib/dsh-lite/runtime-extras-v1` 标记，只执行一次。它包含 GPU ICD 需要的系统库、Python 3.12 与标准库、npm 以及 PATH 中的 `node`/`npm`/`python3`/`rg` 符号链接。
+已装好 rootfs 的设备不会在覆盖安装 APK 时重新解包整个 Ubuntu。`engine/runtime-extras.tar` 携带增量依赖（当前约 115 MB），首次启动新版本时由 `RuntimeInstaller.syncEngine()` 解进现有 rootfs，并写入 `var/lib/dsh-lite/runtime-extras-v2` 标记，只执行一次。它包含 Mesa 26.3.1 通用 PanVK CSF 驱动及依赖库、Python 3.12 与标准库、npm 以及 PATH 中的 `node`/`npm`/`python3`/`rg` 符号链接。
 
 ## GPU 支持
 
 - **CSF 新代 Mali GPU（默认启用，已实测通过）**：真机诊断显示 Husk 0.0.55 内嵌 DRM shim 只发旧版 JM 的 `KBASE_VERSION_CHECK`（`EPERM`），而新代 Mali 的 CSF ioctl 成功。因此默认使用 Linuxhub 的 Mesa 26.3.1 universal PanVK（`libvulkan_panfrost_newgen.so` + `libSPIRV-Tools.so` + `husk_panvk_newgen.json`，MIT）配合 `PANVK_KBASE_DRI3=false`，直连 `/dev/mali0` 的 kbase CSF UAPI，绕过 `/dev/dri/*`。
-- 真机实测：Mali-G1-Ultra MC12（arch v14）、Vulkan 1.4.363、`vkEnumeratePhysicalDevices` 返回 1 个设备、187 个扩展、`vkCreateDevice` 与 `vkQueueSubmit` / `vkQueueWaitIdle` 全部成功。
+- **真机验证通过：天玑 9500（Dimensity 9500，Mali-G1-Ultra MC12，arch v14）**，Vulkan 1.4.363：
+  - `vkCreateInstance` 成功，`vkEnumeratePhysicalDevices` 返回 1 个设备；
+  - `vkGetPhysicalDeviceProperties` 报告 `Mali-G1-Ultra MC12`，187 个设备扩展（含 swapchain、cooperative matrix、dynamic rendering 等）；
+  - 队列族支持 GRAPHICS + COMPUTE + TRANSFER，`vkCreateDevice`、`vkCreateCommandPool`、`vkBeginCommandBuffer`、`vkQueueSubmit`、`vkQueueWaitIdle` 全部返回 `VK_SUCCESS`；
+  - 驱动日志确认走 `kbase: CSF driver, uAPI version 1.38` 与 `panvk: arch v14`，未依赖 `/dev/dri/renderD128`。
 - 引擎页提供「GPU 后端」恢复默认配置，以及「GPU 路径诊断」/「复制 GPU 诊断」复测入口。
 - 旧代 Mali（JM）、Adreno 或 ROM 直接拒绝 kbase ioctl 的设备仍无法使用 GPU；`/dev/dri/*` 节点的 `EPERM` 不影响上述 CSF 路径。
 - 当前没有打包完整桌面 OpenGL/EGL 图形栈，也没有 Blender；对话模型推理始终由用户配置的模型服务完成，不在手机 GPU 上运行。
@@ -174,4 +178,4 @@ COMPARISON.md                      与 DSH Go 的功能对比、测试阶段说�
 
 ## English summary
 
-**DSH Lite is an experimental Android client that runs DSH inside a headless Ubuntu environment on a phone using Husk, with a Kotlin/Jetpack Compose and Mochi Compose UI.** When the device provides a supported GPU, the Linux environment can use it (Mali/Adreno GPU nodes and Vulkan drivers) for headless graphics or compute; large-model inference still runs on the configured model service. It is in an early testing stage and is not production-ready. DSH Lite is an independent project and is not DSH Go; no DSH Go source code is included. See [COMPARISON.md](COMPARISON.md) for the feature comparison and known limitations.
+**DSH Lite is an experimental Android client that runs DSH inside a headless Ubuntu environment on a phone using Husk, with a Kotlin/Jetpack Compose and Mochi Compose UI.** On supported devices — verified on the Dimensity 9500 (Mali-G1-Ultra MC12, CSF) — the Linux environment can use the GPU via Mesa PanVK for headless Vulkan graphics or compute; large-model inference still runs on the configured model service. It is in an early testing stage and is not production-ready. DSH Lite is an independent project and is not DSH Go; no DSH Go source code is included. See [COMPARISON.md](COMPARISON.md) for the feature comparison and known limitations.
