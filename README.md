@@ -28,6 +28,7 @@ DSH Lite 是一个运行在 Android 上的本地 AI 编程智能体客户端。�
 - **模型渠道**：支持 DeepSeek API Key；支持自定义 OpenAI-compatible、OpenAI Responses、Anthropic Messages、Google Gemini 兼容渠道；支持发现模型、选择模型和设置新对话默认模型。
 - **恢复与重试**：网络请求失败会重试；WebSocket 断线会自动重连；引擎被后台重启后会尝试接管新实例并恢复最近的非空主会话。
 - **模型请求重试**：使用 DSH 自带的重试机制；自定义渠道会使用较短的流空闲超时，并在界面显示重试状态。
+- **GPU 调用**：设备支持时，运行环境会向 Ubuntu 暴露 Mali/Adreno GPU 节点并加载 Husk 提供的 Vulkan 驱动；无界面程序可以调用设备 GPU 做图形或计算加速。
 
 当前界面和功能还在不断调整，以上列表不是最终产品范围。
 
@@ -69,6 +70,13 @@ preload 桥：127.0.0.1 HTTP + WebSocket
 - `Husk` 负责在 Android 应用内持有 Linux 用户态环境并监督引擎进程。
 - `DSH` 使用官方 npm 包；`preload.mjs` 和 `dsh-lite-bridge` 是本项目自己的连接层，负责把 App 的请求交给 DSH，并把 DSH 事件送回界面。
 - 运行环境、Node、DSH 和 1.1 GB 左右的 rootfs 不放在 Git 仓库里，由构建脚本生成。
+
+## GPU 支持
+
+- 设备支持时，Husk 会向 Ubuntu 暴露 Mali（`/dev/mali0`）或 Adreno（`/dev/kgsl-3d0`）GPU 节点；运行环境包含 PanVK/Turnip 等 Vulkan 驱动，并通过 `/etc/husk/gpu-env` 配置驱动环境。
+- 因此，DSH 执行的无界面程序（例如图形或计算任务）可以调用手机 GPU。
+- 这里说的是**本地工具调用 GPU 做图形/计算加速**，不是在手机 GPU 上运行大模型；对话模型的推理仍然发送到用户配置的模型服务。
+- 当前测试版没有打包完整桌面 OpenGL/EGL 图形栈，也没有 Blender；GPU 路径受设备型号、驱动和内核限制，尚未完成全机型验证。
 
 ## 从源码构建
 
@@ -118,7 +126,7 @@ gradle assembleDebug --no-daemon
 - 没有完整会话列表、会话搜索、任意会话切换或对话备份恢复；
 - 没有官方账号 OAuth/订阅登录；模型渠道的 headers、推理强度等界面还不完整；
 - 没有远程主机、Ubuntu 目录共享、语音通话、图片/视频生成、手机操控、插件、主题、Live2D/3D 小屋等扩展；
-- 没有 Blender 或桌面环境；
+- 没有 Blender 或桌面环境；GPU 调用只覆盖设备支持的 Vulkan/无界面路径，未做全机型验证，也没有完整桌面图形栈；
 - 工具卡还没有完整的图片、ANSI 颜色、工具分组折叠、`dsh-ui` 动态卡和完整 Markdown；
 - 还没有正式包名、正式签名、应用图标、自动更新和前台服务。
 
@@ -150,4 +158,4 @@ COMPARISON.md                      与 DSH Go 的功能对比、测试阶段说�
 
 ## English summary
 
-**DSH Lite is an experimental Android client that runs DSH inside a headless Ubuntu environment on a phone using Husk, with a Kotlin/Jetpack Compose and Mochi Compose UI.** It is in an early testing stage and is not production-ready. DSH Lite is an independent project and is not DSH Go; no DSH Go source code is included. See [COMPARISON.md](COMPARISON.md) for the feature comparison and known limitations.
+**DSH Lite is an experimental Android client that runs DSH inside a headless Ubuntu environment on a phone using Husk, with a Kotlin/Jetpack Compose and Mochi Compose UI.** When the device provides a supported GPU, the Linux environment can use it (Mali/Adreno GPU nodes and Vulkan drivers) for headless graphics or compute; large-model inference still runs on the configured model service. It is in an early testing stage and is not production-ready. DSH Lite is an independent project and is not DSH Go; no DSH Go source code is included. See [COMPARISON.md](COMPARISON.md) for the feature comparison and known limitations.
