@@ -95,6 +95,13 @@ sealed interface ChatItem {
         val text: String,
         val kind: String = "error",
     ) : ChatItem
+
+    data class Deliverable(
+        override val id: Long,
+        val path: String,
+        val description: String = "",
+        val seq: Long? = null,
+    ) : ChatItem
 }
 
 data class ChatUiState(

@@ -530,6 +530,23 @@ function mapDurableEvent(ws, event) {
         time: event.time ?? null,
       });
       return;
+    case 'deliverables/presented': {
+      // AI 通过 present 工具交付的文件；App 在聊天里显示文件卡片并可交外部应用打开。
+      const files = Array.isArray(data.files) ? data.files.filter((file) => file && typeof file.path === 'string') : [];
+      if (files.length === 0) return;
+      sendWs(ws, {
+        type: 'deliverables.presented',
+        turn: data.turn ?? null,
+        callId: data.callId ?? null,
+        files: files.map((file) => ({
+          path: file.path,
+          ...(file.description ? { description: file.description } : {}),
+        })),
+        seq: event.seq ?? null,
+        time: event.time ?? null,
+      });
+      return;
+    }
     case 'session/title':
       if (typeof data.title === 'string' && data.title) {
         sendWs(ws, {

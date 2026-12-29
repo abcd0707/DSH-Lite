@@ -871,6 +871,23 @@ object ChatController {
                     _state.update { it.copy(sessionTitle = title) }
                 }
             }
+            "deliverables.presented" -> {
+                val files = obj.optJSONArray("files") ?: return
+                val seq = obj.optLong("seq").takeIf { obj.has("seq") }
+                for (i in 0 until files.length()) {
+                    val file = files.optJSONObject(i) ?: continue
+                    val path = file.optString("path")
+                    if (path.isBlank()) continue
+                    append(
+                        ChatItem.Deliverable(
+                            id = newId(),
+                            path = path,
+                            description = file.optString("description").orEmpty(),
+                            seq = seq,
+                        ),
+                    )
+                }
+            }
             "interaction.request" -> handleInteractionRequest(obj)
             "interaction.cancelled" -> {
                 val id = obj.optString("id")

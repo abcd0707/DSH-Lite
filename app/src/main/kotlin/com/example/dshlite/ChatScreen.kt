@@ -150,6 +150,7 @@ fun ChatScreen(
                             is ChatItem.Assistant -> AssistantRow(item)
                             is ChatItem.Tool -> ToolCard(item)
                             is ChatItem.Notice -> NoticeRow(item)
+                            is ChatItem.Deliverable -> DeliverableRow(item, context)
                         }
                     }
                 }

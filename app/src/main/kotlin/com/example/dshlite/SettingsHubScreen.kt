@@ -1,13 +1,20 @@
 package com.example.dshlite
 
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import ui.feice.mochi.basic.MochiChip
 import ui.feice.mochi.list.MochiListRow
 import ui.feice.mochi.list.MochiListSection
 import ui.feice.mochi.navigation.MochiBackButton
 import ui.feice.mochi.navigation.MochiLargeTitleScaffold
-import ui.feice.mochi.theme.MochiTheme
+import ui.feice.mochi.theme.MochiDefaults
 
 @Composable
 fun SettingsHubScreen(
@@ -17,6 +24,8 @@ fun SettingsHubScreen(
     onOpenBackground: () -> Unit,
 ) {
     val runtime by RuntimeController.state.collectAsState()
+    val context = LocalContext.current.applicationContext
+    val themeMode = AppTheme.mode
     MochiLargeTitleScaffold(
         title = "设置",
         subtitle = "DSH Lite",
@@ -53,6 +62,25 @@ fun SettingsHubScreen(
                 chevron = true,
                 onClick = onOpenBackground,
             )
+        }
+        MochiListSection(header = "外观") {
+            MochiListRow(
+                title = "主题",
+                subtitle = "选择浅色、深色或跟随系统",
+            )
+            Row(
+                Modifier.padding(horizontal = MochiDefaults.PageHorizontalPadding, vertical = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                AppThemeMode.entries.forEach { option ->
+                    MochiChip(
+                        label = option.label,
+                        selected = themeMode == option,
+                        onClick = { AppTheme.setMode(context, option) },
+                        showCheck = true,
+                    )
+                }
+            }
         }
         MochiListSection(header = "关于") {
             MochiListRow(

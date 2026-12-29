@@ -1,5 +1,10 @@
 package com.example.dshlite
 
+import android.content.ActivityNotFoundException
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -39,6 +44,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.FileProvider
+import java.io.File
 import org.json.JSONArray
 import org.json.JSONObject
 import ui.feice.mochi.basic.MochiButton
@@ -47,6 +54,102 @@ import ui.feice.mochi.basic.MochiChip
 import ui.feice.mochi.basic.MochiProgressRing
 import ui.feice.mochi.basic.Text as MochiText
 import ui.feice.mochi.theme.MochiTheme
+
+/**
+ * 把 guest 绝对路径映射到 App 私有 rootfs 里的真实文件，并用 ACTION_VIEW
+ * 弹出系统「用其他应用打开」选择面板。
+ */
+private fun openDeliverable(context: Context, guestPath: String) {
+    val normalized = guestPath.trim().trimStart('/')
+    if (normalized.isEmpty() || normalized.startsWith("..")) {
+        Toast.makeText(context, "无效的文件路径", Toast.LENGTH_SHORT).show()
+        return
+    }
+    val paths = RuntimePaths(context)
+    val hostFile = File(paths.rootfsDir, normalized)
+    val file = when {
+        hostFile.isFile -> hostFile
+        guestPath.startsWith("/sdcard/") -> File(guestPath)
+        else -> null
+    }
+    if (file == null || !file.isFile) {
+        Toast.makeText(context, "文件已不存在：$guestPath", Toast.LENGTH_SHORT).show()
+        return
+    }
+    // 有「所有文件访问」权限时 /sdcard 可直接给路径；否则必须走 FileProvider 授权 URI。
+    val uri = runCatching {
+        FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+    }.getOrNull()
+    if (uri == null) {
+        Toast.makeText(context, "无法创建文件访问授权", Toast.LENGTH_SHORT).show()
+        return
+    }
+    val mime = guessMimeType(file.name)
+    val intent = Intent(Intent.ACTION_VIEW).apply {
+        setDataAndType(uri, mime)
+        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    }
+    try {
+        context.startActivity(Intent.createChooser(intent, "用其他应用打开 ${file.name}"))
+    } catch (_: ActivityNotFoundException) {
+        Toast.makeText(context, "没有可打开该类型文件的应用", Toast.LENGTH_SHORT).show()
+    }
+}
+
+private fun guessMimeType(name: String): String = when (name.substringAfterLast('.', "").lowercase()) {
+    "pdf" -> "application/pdf"
+    "png" -> "image/png"
+    "jpg", "jpeg" -> "image/jpeg"
+    "gif" -> "image/gif"
+    "webp" -> "image/webp"
+    "svg" -> "image/svg+xml"
+    "txt", "md", "log", "csv", "json", "yaml", "yml", "xml", "html", "htm", "css", "js", "ts", "kt", "py", "sh", "c", "h", "cpp", "java", "go", "rs" -> "text/plain"
+    "mp3", "wav", "m4a", "ogg" -> "audio/*"
+    "mp4", "mkv", "mov", "webm" -> "video/*"
+    "zip", "tar", "gz", "7z", "rar" -> "application/zip"
+    "doc", "docx" -> "application/msword"
+    "xls", "xlsx" -> "application/vnd.ms-excel"
+    "ppt", "pptx" -> "application/vnd.ms-powerpoint"
+    else -> "*/*"
+}
+
+/** AI 通过 present 工具交付的文件卡片，点击直接弹出系统打开方式选择面板。 */
+@Composable
+fun DeliverableRow(item: ChatItem.Deliverable, context: Context) {
+    val colors = MochiTheme.colorScheme
+    val name = item.path.substringAfterLast('/').ifBlank { item.path }
+    val subtitle = item.description.ifBlank { cleanPath(item.path) }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .background(colors.surfaceContainerHigh)
+            .clickable { openDeliverable(context, item.path) }
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        MochiText("📄", style = MochiTheme.textStyles.titleMedium)
+        Column(Modifier.weight(1f)) {
+            MochiText(
+                name,
+                style = MochiTheme.textStyles.body.copy(fontWeight = FontWeight.SemiBold),
+                color = colors.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            MochiText(
+                subtitle,
+                style = MochiTheme.textStyles.footnote,
+                color = colors.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        MochiText("打开 ↗", style = MochiTheme.textStyles.footnote, color = colors.primary)
+    }
+}
 
 @Composable
 fun UserBubble(text: String) {

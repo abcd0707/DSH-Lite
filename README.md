@@ -38,6 +38,8 @@ DSH Lite 是一个运行在 Android 上的本地 AI 编程智能体客户端。�
 - **阅读体验**：手动向上滑动查看历史时，模型流式输出不再强制把列表拉回底部；滚回底部后恢复自动跟随。
 - **绝对路径搜索修复**：`glob`/`grep` 传入绝对路径时，桥会把 ripgrep 的搜索目标按 guest/host cwd 差值转成相对路径，绕开 Husk 对绝对路径的 stat 限制。
 - **重新安装引擎**：「本机引擎」页提供「重新安装引擎」，可在保留 `/root/work`、对话与模型配置的前提下重新解压 Ubuntu / Husk / DSH 并同步当前安装包；另有「卸载运行环境」用于彻底清除。
+- **交付文件卡片**：AI 调用 `present` 交付的文件会在聊天中显示为文件卡片，点击直接弹出系统「用其他应用打开」选择面板。
+- **主题切换**：「设置」页提供跟随系统 / 浅色 / 深色三种 Mochi 主题，选择会持久化保存。
 
 当前界面和功能还在不断调整，以上列表不是最终产品范围。
 
@@ -144,7 +146,7 @@ gradle assembleDebug --no-daemon
 - 会话管理目前面向主会话；暂无附件备份、会话分享或并行对话视图；
 - 没有官方账号 OAuth/订阅登录；模型渠道的 headers、推理强度等界面还不完整；
 - `glob`/`grep` 的绝对路径已通过桥的 ripgrep shim 修复（含工作区外的 `/opt/app` 等目录）；
-- Android 共享存储（`/sdcard`）受 FUSE uid 映射影响，`bash` 与 Host `write`/`edit` 工具的写入权限可能不一致；启动脚本会尽量对齐 `/sdcard/Download` 的属主，但仍受具体机型限制；
+- Android 共享存储（`/sdcard`）受 FUSE uid 映射影响：App 启动时会自动申请「所有文件访问」权限（Android 11+ 跳转系统设置页，低版本弹运行时权限）。即便如此，工具层的 `write`/`edit` 在 `workspace-write` 沙箱下仍可能被拒绝或报 `permission denied`（V6 实测确认：即使 `/etc/passwd` 已对齐 uid，Husk 的 fake-root 身份并不改变宿主进程真实凭证）。需要写 `/sdcard` 时用 `bash` 最稳妥；`present` 交付 `/root/work` 中的文件不受影响。
 - 没有远程主机、Ubuntu 目录共享、语音通话、图片/视频生成、手机操控、插件、主题、Live2D/3D 小屋等扩展；
 - 没有 Blender、桌面 OpenGL/EGL 图形栈、`vulkaninfo`/`glxinfo`/`clinfo`；GPU 走 CSF 新代 Mali 的 Vulkan 路径，旧代 Mali/Adreno 与 `/dev/dri` 路径仍不可用；
 - 工具卡还没有完整的图片、ANSI 颜色、工具分组折叠、`dsh-ui` 动态卡和完整 Markdown；
