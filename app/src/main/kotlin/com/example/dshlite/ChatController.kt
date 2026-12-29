@@ -331,9 +331,15 @@ object ChatController {
     fun send(text: String, attachments: List<AttachmentPayload> = emptyList()): Boolean {
         val ready = currentReady ?: return false
         val sid = sessionId ?: return false
-        if (!_state.value.connected) return false
         if (text.isBlank() && attachments.isEmpty()) return false
+        if (_state.value.running) return false
         _state.update { it.copy(error = null) }
+        // 发送消息走 HTTP，不依赖 WebSocket；WS 断开时发送同时拉起重连以恢复事件流。
+        if (!_state.value.connected) {
+            cancelAutoReconnect()
+            reconnectAttempts = 0
+            startConnect(ready, createNew = false)
+        }
         val requestId = UUID.randomUUID().toString()
         scope.launch {
             try {

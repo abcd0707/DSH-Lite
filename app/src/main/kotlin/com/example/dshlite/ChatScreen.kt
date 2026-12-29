@@ -85,12 +85,13 @@ fun ChatScreen(
     // 用户上滑查看历史时暂停自动跟随，避免模型流式输出把视野一直拽回底部。
     var stickToBottom by remember { mutableStateOf(true) }
     var lastFirstIndex by remember { mutableIntStateOf(0) }
-    val canChat = ready != null && chat.connected && chat.modelReady == true
+    // 发送消息走 HTTP，不依赖事件 WebSocket；WS 断开时仍可继续发送并触发重连。
+    val canChat = ready != null && chat.modelReady == true && chat.sessionId != null
     val inputPlaceholder = when {
         ready == null -> "引擎启动后开始对话"
         chat.modelReady == false && chat.catalog != null -> "先到设置配置模型"
         !chat.connected && chat.modelReady == true ->
-            if (chat.error?.contains("自动重连") == true) "连接已断开，正在自动重连…" else "连接已断开，点击重连"
+            if (chat.error?.contains("自动重连") == true) "事件流重连中，仍可发送消息…" else "事件流已断开，仍可发送消息"
         chat.running -> "正在生成，点击停止"
         else -> "给 DSH 发消息…"
     }
@@ -552,7 +553,7 @@ private fun ChatComposer(
             } else {
                 MochiButton(
                     onClick = onSend,
-                    enabled = canChat && input.isNotBlank(),
+                enabled = canChat && !running && (input.isNotBlank() || attachments.isNotEmpty()),
                     style = MochiButtonStyle.Filled,
                     modifier = Modifier.padding(bottom = 2.dp),
                 ) {
