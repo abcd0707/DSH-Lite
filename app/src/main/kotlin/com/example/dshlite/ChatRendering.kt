@@ -1,6 +1,5 @@
 package com.example.dshlite
 
-import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -76,7 +75,6 @@ private fun openDeliverable(context: Context, guestPath: String) {
         Toast.makeText(context, "文件已不存在：$guestPath", Toast.LENGTH_SHORT).show()
         return
     }
-    // 有「所有文件访问」权限时 /sdcard 可直接给路径；否则必须走 FileProvider 授权 URI。
     val uri = runCatching {
         FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
     }.getOrNull()
@@ -90,10 +88,14 @@ private fun openDeliverable(context: Context, guestPath: String) {
         addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
     }
+    val chooser = Intent.createChooser(intent, "用其他应用打开 ${file.name}")
+    // createChooser 返回的新 Intent 不会继承 FLAG_ACTIVITY_NEW_TASK；
+    // 从 applicationContext 启动它需要显式补上，否则直接抛 AndroidRuntimeException 闪退。
+    chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
     try {
-        context.startActivity(Intent.createChooser(intent, "用其他应用打开 ${file.name}"))
-    } catch (_: ActivityNotFoundException) {
-        Toast.makeText(context, "没有可打开该类型文件的应用", Toast.LENGTH_SHORT).show()
+        context.startActivity(chooser)
+    } catch (error: Throwable) {
+        Toast.makeText(context, "无法打开文件：${error.message ?: "没有可用的应用"}", Toast.LENGTH_LONG).show()
     }
 }
 
