@@ -86,9 +86,10 @@ fun ChatScreen(
     var stickToBottom by remember { mutableStateOf(true) }
     var lastFirstIndex by remember { mutableIntStateOf(0) }
     // 发送消息走 HTTP，不依赖事件 WebSocket；WS 断开时仍可继续发送并触发重连。
-    val canChat = ready != null && chat.modelReady == true && chat.sessionId != null
+    val canChat = runtime.phase == Phase.RUNNING && ready != null &&
+        chat.modelReady == true && chat.sessionId != null
     val inputPlaceholder = when {
-        ready == null -> "引擎启动后开始对话"
+        runtime.phase != Phase.RUNNING || ready == null -> "引擎启动后开始对话"
         chat.modelReady == false && chat.catalog != null -> "先到设置配置模型"
         !chat.connected && chat.modelReady == true ->
             if (chat.error?.contains("自动重连") == true) "事件流重连中，仍可发送消息…" else "事件流已断开，仍可发送消息"

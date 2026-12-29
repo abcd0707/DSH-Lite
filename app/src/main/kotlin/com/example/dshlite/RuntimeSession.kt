@@ -37,7 +37,7 @@ class RuntimeSession(
             log("检测到旧桥（${r.bridge ?: "未知"}），需要重新启动以加载新桥")
             return null
         }
-        if (!metaOk(r)) return null
+        if (!metaOk(r) || httpGetJson(r, "/v1/probe") == null || httpGetJson(r, "/v1/memory") == null) return null
         ready = r
         startLogTail()
         log("收养已在运行的 husk-init（pid $pid）")
@@ -121,7 +121,11 @@ class RuntimeSession(
         val deadline = System.currentTimeMillis() + 120_000
         while (System.currentTimeMillis() < deadline) {
             val r = ReadyInfo.parse(paths.readyFile)
-            if (r != null && metaOk(r)) {
+            // 就绪文件出现后还要确认 /v1/meta、/v1/probe、/v1/memory 三个接口都可用，
+            // 避免 UI 已进入 RUNNING 但探针/内存仍为空、或模型目录尚未就绪就允许发消息。
+            if (r != null && metaOk(r) && httpGetJson(r, "/v1/probe") != null &&
+                httpGetJson(r, "/v1/memory") != null
+            ) {
                 ready = r
                 log("引擎 HTTP 已就绪：127.0.0.1:${r.port}")
                 return r

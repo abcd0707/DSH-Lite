@@ -32,6 +32,7 @@ object RuntimeController {
     @Volatile private var appContext: Context? = null
     @Volatile private var healthFailures = 0
     @Volatile private var lastHealthCheckAt = 0L
+    @Volatile private var readySinceAt = 0L
 
     fun attach(context: Context) {
         if (paths != null) return
@@ -68,6 +69,13 @@ object RuntimeController {
         refresh()
     }
 
+    private fun markEngineReady() {
+        readySinceAt = System.currentTimeMillis()
+        lastHealthCheckAt = readySinceAt
+        lastMemoryCheckAt = 0L
+        healthFailures = 0
+    }
+
     /** 引擎进程被 husk-init 自动重启后会写新的 ready.json；这里自动收养新实例。 */
     private fun checkEngineRestart() {
         val p = paths ?: return
@@ -80,7 +88,7 @@ object RuntimeController {
         if (now.ready?.port == parsed.port && now.ready?.token == parsed.token) return
         val adopted = s.tryAdopt() ?: return
         val probe = s.fetchProbe()
-        healthFailures = 0
+        markEngineReady()
         _state.update {
             it.copy(
                 phase = Phase.RUNNING,
@@ -108,10 +116,13 @@ object RuntimeController {
         }
         val clock = System.currentTimeMillis()
         if (clock - lastHealthCheckAt < HEALTH_CHECK_INTERVAL_MS) return
+        // 引擎刚就绪的宽限期内不做健康判定，避免启动抖动误触发重启。
+        if (readySinceAt > 0L && clock - readySinceAt < HEALTH_GRACE_MS) return
         lastHealthCheckAt = clock
         val ok = runCatching { s.healthOk() }.getOrDefault(false)
         if (ok) {
             healthFailures = 0
+            lastHealthCheckAt = clock
             return
         }
         healthFailures += 1
@@ -146,6 +157,7 @@ object RuntimeController {
                 val adopted = session?.tryAdopt()
                 if (adopted != null) {
                     val probe = session?.fetchProbe()
+                    markEngineReady()
                     _state.update {
                         it.copy(
                             phase = Phase.RUNNING,
@@ -261,6 +273,7 @@ object RuntimeController {
                 ins.syncEngine()
                 val r = s.start()
                 val probe = s.fetchProbe()
+                markEngineReady()
                 _state.update {
                     it.copy(
                         phase = Phase.RUNNING,
@@ -356,6 +369,7 @@ object RuntimeController {
                 ins.syncEngine()
                 val r = s.start()
                 val probe = s.fetchProbe()
+                markEngineReady()
                 _state.update {
                     it.copy(
                         phase = Phase.RUNNING,
@@ -413,6 +427,7 @@ object RuntimeController {
                 }
                 val r = s.start()
                 val probe = s.fetchProbe()
+                markEngineReady()
                 _state.update {
                     it.copy(
                         phase = Phase.RUNNING,
@@ -542,5 +557,6 @@ object RuntimeController {
     }
 
     private const val HEALTH_CHECK_INTERVAL_MS = 12_000L
+    private const val HEALTH_GRACE_MS = 20_000L
     private const val HEALTH_MAX_FAILURES = 4
 }

@@ -94,6 +94,8 @@ preload 桥：127.0.0.1 HTTP + WebSocket
 ## GPU 支持
 
 - **CSF 新代 Mali GPU（默认启用，已实测通过）**：真机诊断显示 Husk 0.0.55 内嵌 DRM shim 只发旧版 JM 的 `KBASE_VERSION_CHECK`（`EPERM`），而新代 Mali 的 CSF ioctl 成功。因此默认使用 Linuxhub 的 Mesa 26.3.1 universal PanVK（`libvulkan_panfrost_newgen.so` + `libSPIRV-Tools.so` + `husk_panvk_newgen.json`，MIT）配合 `PANVK_KBASE_DRI3=false`，直连 `/dev/mali0` 的 kbase CSF UAPI，绕过 `/dev/dri/*`。
+- **OpenGL / EGL / GLES 图形栈（M3.31 新增）**：增量运行时补入 Mesa 27.0.0-devel 的 `libEGL`/`libGLESv2`/`libGL`/`libgbm`、`zink_dri.so` 与 `swrast_dri.so`（软件渲染兜底），默认走 `MESA_LOADER_DRIVER_OVERRIDE=zink`、`GALLIUM_DRIVER=zink`，Zink 把 OpenGL 转译到已验证的 PanVK CSF 路径；所有动态库依赖自包含于 rootfs。
+- **CUDA**：Android 非 Root 应用无法加载 NVIDIA 内核驱动与 `/dev/nvidia*`，也无法在 ARM64 设备上运行 x86_64 CUDA 工具链，因此**不支持 CUDA**；GPU 计算请使用 Vulkan（含 `VK_KHR_compute_shader_derivatives` 等扩展）。
 - **真机验证通过：天玑 9500（Dimensity 9500，Mali-G1-Ultra MC12，arch v14）**，Vulkan 1.4.363：
   - `vkCreateInstance` 成功，`vkEnumeratePhysicalDevices` 返回 1 个设备；
   - `vkGetPhysicalDeviceProperties` 报告 `Mali-G1-Ultra MC12`，187 个设备扩展（含 swapchain、cooperative matrix、dynamic rendering 等）；
