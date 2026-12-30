@@ -3,7 +3,7 @@
 源码仓库默认不含大体积运行时资产（见 `.gitignore`）。它们已作为 Release 附件上传：
 
 **Release**：https://github.com/abcd0707/DSH-Lite/releases/tag/v0.4.38-assets
-（标题：DSH Lite v0.4.39-m3 第一个测试版 + 完整构建资产）
+（标题：DSH Lite v0.4.40-m3 第一个测试版 + 完整构建资产）
 
 ## 资产清单
 
@@ -12,7 +12,7 @@
 | `husk-arm64.tar` | `app/src/main/assets/runtime/husk-arm64.tar` | Husk 0.0.55 发布包（解压后） |
 | `rootfs.tar` | `app/src/main/assets/runtime/rootfs.tar` | 预装 Ubuntu 24.04 + Node 24 + DSH 0.3.0-rc.2 |
 | `runtime-extras.tar` | `app/src/main/assets/engine/runtime-extras.tar` | GPU/PanVK/Mesa OpenGL、诊断工具、编译链、python3/npm/rg |
-| `DSH-Lite-M3.39.apk` | — | 第一个测试版安装包（v0.4.39-m3，versionCode 49，可直接安装） |
+| `DSH-Lite-M3.40.apk` | — | 第一个测试版安装包（v0.4.40-m3，versionCode 50，可直接安装） |
 
 ## 构建步骤
 
