@@ -16,6 +16,7 @@ import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
 import androidx.core.content.ContextCompat
 import ui.feice.mochi.effect.overscroll.ProvideMochiOverscroll
+import ui.feice.mochi.theme.MochiGraphics
 import ui.feice.mochi.theme.defaultTextStyles
 import ui.feice.mochi.theme.MochiTheme
 import ui.feice.mochi.theme.mochiGlassMaterials
@@ -51,6 +52,11 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         mochiEnableEdgeToEdge()
         super.onCreate(savedInstanceState)
+        // Android 11 及以下走 Mochi 的 GLSL 模糊捕获，旧 HWUI 在 setSurface(null)
+        // 时可能空指针崩溃（GlLayerCapture.copy）；这些系统上只用原生/纯色回退。
+        if (Build.VERSION.SDK_INT <= Build.VERSION_CODES.R) {
+            MochiGraphics.glslEnabled = false
+        }
         AppTheme.attach(this)
         // M0 的安装和首次启动可能要几分钟；先避免息屏打断。
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
