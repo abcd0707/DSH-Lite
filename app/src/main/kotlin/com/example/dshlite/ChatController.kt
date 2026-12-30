@@ -49,7 +49,7 @@ object ChatController {
     private val wsClient = OkHttpClient.Builder()
         .connectTimeout(5, TimeUnit.SECONDS)
         .readTimeout(0, TimeUnit.MILLISECONDS)
-        .pingInterval(20, TimeUnit.SECONDS)
+        .pingInterval(10, TimeUnit.SECONDS)
         .build()
 
     private val lock = Any()
@@ -69,7 +69,8 @@ object ChatController {
 
     private fun newId(): Long = nextId.getAndIncrement()
 
-    private val maxReconnectAttempts = 6
+    // 不设有限次数：引擎健康时 WS 应持续尝试恢复，避免退避耗尽后永久掉线。
+    private val maxReconnectAttempts = Int.MAX_VALUE
 
     /** 引擎就绪后调用；引擎端口/令牌变化会重置会话。 */
     fun attach(ready: ReadyInfo) {
@@ -451,10 +452,6 @@ object ChatController {
     private fun scheduleAutoReconnect() {
         if (reconnectJob?.isActive == true) return
         val ready = currentReady ?: return
-        if (reconnectAttempts >= maxReconnectAttempts) {
-            _state.update { it.copy(error = "连接断开，请点击重连") }
-            return
-        }
         reconnectAttempts += 1
         val attempt = reconnectAttempts
         val waitMs = when (attempt) {
@@ -466,13 +463,15 @@ object ChatController {
             else -> 30000L
         }
         _state.update {
-            it.copy(error = "连接断开，正在自动重连（$attempt/$maxReconnectAttempts）…")
+            it.copy(error = if (attempt <= 2) "事件流断开，正在自动重连…" else null)
         }
         reconnectJob = scope.launch {
             delay(waitMs)
             reconnectJob = null
             val current = currentReady ?: return@launch
             if (current.port != ready.port || current.token != ready.token) return@launch
+            // 引擎仍健康才重连，避免引擎已停时反复刷错误。
+            if (!runCatching { request(current, "GET", "/v1/meta", null, attempts = 1).code == 200 }.getOrDefault(false)) return@launch
             startConnect(ready, createNew = false)
         }
     }
@@ -788,7 +787,7 @@ object ChatController {
             if (wsGeneration == gen) currentWs = ws else ws.close(1000, "stale")
         }
         scope.launch {
-            delay(12000)
+            delay(20000)
             if (isCurrent(gen) && !_state.value.connected) {
                 closeWs()
                 handleConnectionLost("连接超时，正在自动重连…")

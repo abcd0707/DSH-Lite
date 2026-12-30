@@ -123,6 +123,9 @@ object RuntimeController {
         if (ok) {
             healthFailures = 0
             lastHealthCheckAt = clock
+            // 引擎健康但聊天事件流断开：由唯一事实源主动拉起事件流恢复，
+            // 避免 HTTP 正常、WS 永久掉线的死角。
+            if (!ChatController.state.value.connected) ChatController.attach(now.ready)
             return
         }
         healthFailures += 1
