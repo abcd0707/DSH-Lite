@@ -192,10 +192,10 @@ class RuntimeInstaller(
 
         // 覆盖安装的增量运行时：已装好的 rootfs 不会重新解包，这里把新增的
         // GPU 依赖库和 PATH 工具链补进现有 rootfs，只在标记不存在时执行一次。
-        // v6：加入 Adreno/KGSL 自动分支（诊断工具与 Turnip 依赖已在包内）。
-        val extrasMarker = File(paths.rootfsDir, "var/lib/dsh-lite/runtime-extras-v6")
+        // v7：移除 5 个绝对符号链接，修复 Android toybox tar 解包失败。
+        val extrasMarker = File(paths.rootfsDir, "var/lib/dsh-lite/runtime-extras-v7")
         if (!extrasMarker.isFile) {
-            for (old in listOf("v1", "v2", "v3", "v4", "v5")) {
+            for (old in listOf("v1", "v2", "v3", "v4", "v5", "v6")) {
                 File(paths.rootfsDir, "var/lib/dsh-lite/runtime-extras-$old").delete()
             }
         }
