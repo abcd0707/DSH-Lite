@@ -105,7 +105,8 @@ preload 桥：127.0.0.1 HTTP + WebSocket
   - 队列族支持 GRAPHICS + COMPUTE + TRANSFER，`vkCreateDevice`、`vkCreateCommandPool`、`vkBeginCommandBuffer`、`vkQueueSubmit`、`vkQueueWaitIdle` 全部返回 `VK_SUCCESS`；
   - 驱动日志确认走 `kbase: CSF driver, uAPI version 1.38` 与 `panvk: arch v14`，未依赖 `/dev/dri/renderD128`。
 - 引擎页提供「GPU 后端」恢复默认配置，以及「GPU 路径诊断」/「复制 GPU 诊断」复测入口。
-- 旧代 Mali（JM）、Adreno 或 ROM 直接拒绝 kbase ioctl 的设备仍无法使用 GPU；`/dev/dri/*` 节点的 `EPERM` 不影响上述 CSF 路径。
+- **骁龙 Adreno（KGSL）**：检测到 `/dev/kgsl-3d0` 且无 `/dev/mali0` 时自动切换到 `adreno-kgsl`（Turnip `TURNIP_KMD=kgsl` + Zink → OpenGL），沿用 Husk 的 KGSL 路径；尚未在骁龙真机实测。
+- 旧代 Mali（JM）或 ROM 直接拒绝 kbase ioctl 的设备仍无法使用 GPU；`/dev/dri/*` 节点的 `EPERM` 不影响上述 CSF/KGSL 路径。
 - 已打包 Mesa 27.0.0-devel 的 EGL/GLES/GBM/Zink OpenGL 栈与诊断工具；**Blender 已实测可用，并可通过设备 GPU 渲染**（天玑 9500 / Mali-G1-Ultra CSF，Zink → PanVK → kbase 路径）；对话模型推理仍由用户配置的模型服务完成，不在手机 GPU 上运行。CUDA 在 Android 非 Root 环境下不受支持。
 
 ## 从源码构建
@@ -169,7 +170,7 @@ gradle assembleDebug --no-daemon
 - `glob`/`grep` 的绝对路径已通过桥的 ripgrep shim 修复（含工作区外的 `/opt/app` 等目录）；
 - Android 共享存储（`/sdcard`）受 FUSE uid 映射影响：App 启动时会自动申请「所有文件访问」权限（Android 11+ 跳转系统设置页，低版本弹运行时权限）。即便如此，工具层的 `write`/`edit` 在 `workspace-write` 沙箱下仍可能被拒绝或报 `permission denied`（V6 实测确认：即使 `/etc/passwd` 已对齐 uid，Husk 的 fake-root 身份并不改变宿主进程真实凭证）。需要写 `/sdcard` 时用 `bash` 最稳妥；`present` 交付 `/root/work` 中的文件不受影响。
 - 没有远程主机、Ubuntu 目录共享、语音通话、图片/视频生成、手机操控、插件、主题、Live2D/3D 小屋等扩展；
-- 无桌面环境；Blender 已实测可用且可 GPU 渲染，GPU 走 CSF 新代 Mali 的 Vulkan/Zink 路径；旧代 Mali/Adreno 与 `/dev/dri` 路径仍不可用；CUDA 不支持。
+- 无桌面环境；Blender 已实测可用且可 GPU 渲染，GPU 走 CSF 新代 Mali 的 Vulkan/Zink 路径；Adreno/KGSL 已配置自动切换但尚未真机验证；CUDA 不支持。
 - 工具卡还没有完整的图片、ANSI 颜色、工具分组折叠、`dsh-ui` 动态卡和完整 Markdown；
 - 还没有正式包名、正式签名、自动更新；后台保活仍受不同手机系统的省电策略影响，不能保证所有机型都不被回收。
 

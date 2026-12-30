@@ -84,10 +84,12 @@ fi
 # 真机已验证 Mali-G1-Ultra MC12 / Vulkan 1.4.363 / vkQueueSubmit 成功。
 # 仅当用户手动改过 /etc/husk/gpu-env 并留下自定义标记时才保留其设置。
 GPU_ENV=/etc/husk/gpu-env
-if [ -f /usr/lib/aarch64-linux-gnu/libvulkan_panfrost_newgen.so ] && \
-   [ -f /usr/share/vulkan/icd.d/husk_panvk_newgen.json ] && \
-   [ ! -f /root/.dsh/dsh-lite-gpu-env-custom ]; then
-  cat > "$GPU_ENV" <<'EOF'
+if [ ! -f /root/.dsh/dsh-lite-gpu-env-custom ]; then
+  if [ -f /usr/lib/aarch64-linux-gnu/libvulkan_panfrost_newgen.so ] && \
+     [ -f /usr/share/vulkan/icd.d/husk_panvk_newgen.json ] && \
+     [ ! -e /dev/kgsl-3d0 ]; then
+    # 新代 Mali（CSF）：直连 /dev/mali0 的 kbase CSF UAPI，绕开 Husk 0.0.55 的 JM-only DRM shim。
+    cat > "$GPU_ENV" <<'EOF'
 @GPU_FAMILY=mali-kbase
 VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/husk_panvk_newgen.json
 VK_DRIVER_FILES=/usr/share/vulkan/icd.d/husk_panvk_newgen.json
@@ -102,6 +104,28 @@ __EGL_VENDOR_LIBRARY_DIRS=/usr/share/glvnd/egl_vendor.d
 LIBGL_DRIVERS_PATH=/usr/lib/aarch64-linux-gnu/dri
 GSK_RENDERER=cairo
 EOF
+  elif [ -e /dev/kgsl-3d0 ] && \
+       [ -f /usr/lib/aarch64-linux-gnu/libvulkan_freedreno_husk.so ] && \
+       [ -f /usr/share/vulkan/icd.d/husk_turnip_guest.json ]; then
+    # 骁龙 Adreno（KGSL）：Husk 0.0.55 把 fake renderD128 映射到 /dev/kgsl-3d0，
+    # Turnip 以 TURNIP_KMD=kgsl 走 KGSL，Zink 把 OpenGL 转译到 Turnip。
+    cat > "$GPU_ENV" <<'EOF'
+@GPU_FAMILY=adreno-kgsl
+VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/husk_turnip_guest.json
+VK_DRIVER_FILES=/usr/share/vulkan/icd.d/husk_turnip_guest.json
+TURNIP_KMD=kgsl
+FD_FORCE_KGSL=1
+MESA_VK_WSI_PRESENT_MODE=mailbox
+vblank_mode=0
+MESA_LOADER_DRIVER_OVERRIDE=zink
+GALLIUM_DRIVER=zink
+LIBGL_ALWAYS_SOFTWARE=0
+__EGL_VENDOR_LIBRARY_DIRS=/usr/share/glvnd/egl_vendor.d
+LIBGL_DRIVERS_PATH=/usr/lib/aarch64-linux-gnu/dri
+GSK_RENDERER=cairo
+COGL_DEBUG=disable-atlas
+EOF
+  fi
 fi
 
 # 将 DSH Go 随包自带的技能（由官方 MIT npm 包提供）安装到用户技能目录，
