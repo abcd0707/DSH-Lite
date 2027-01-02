@@ -102,6 +102,7 @@ GALLIUM_DRIVER=zink
 LIBGL_ALWAYS_SOFTWARE=0
 __EGL_VENDOR_LIBRARY_DIRS=/usr/share/glvnd/egl_vendor.d
 LIBGL_DRIVERS_PATH=/usr/lib/aarch64-linux-gnu/dri
+LD_LIBRARY_PATH=/usr/lib/aarch64-linux-gnu:/usr/lib
 GSK_RENDERER=cairo
 EOF
   elif [ -e /dev/kgsl-3d0 ] && \
@@ -122,6 +123,7 @@ GALLIUM_DRIVER=zink
 LIBGL_ALWAYS_SOFTWARE=0
 __EGL_VENDOR_LIBRARY_DIRS=/usr/share/glvnd/egl_vendor.d
 LIBGL_DRIVERS_PATH=/usr/lib/aarch64-linux-gnu/dri
+LD_LIBRARY_PATH=/usr/lib/aarch64-linux-gnu:/usr/lib
 GSK_RENDERER=cairo
 COGL_DEBUG=disable-atlas
 EOF

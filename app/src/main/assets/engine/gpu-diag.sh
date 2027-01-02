@@ -7,6 +7,22 @@
   echo "[gpu-diag] env: NR_SIGSYS=${NR_SIGSYS:-} GLIBC_TUNABLES=${GLIBC_TUNABLES:-}"
   echo "[gpu-diag] gpu-env:"
   cat /etc/husk/gpu-env 2>/dev/null || echo "  (missing)"
+  echo "[gpu-diag] wayland-client symbol check:"
+  /usr/bin/python3 - <<'PY' 2>&1
+import ctypes, os
+lib = '/usr/lib/aarch64-linux-gnu/libwayland-client.so.0'
+try:
+    c = ctypes.CDLL(lib)
+    print('  libwayland-client.so.0: LOADED, wl_fixes_interface:', hasattr(c, 'wl_fixes_interface'))
+except Exception as e:
+    print('  libwayland-client.so.0: ERR', repr(e))
+icd = '/usr/lib/aarch64-linux-gnu/libvulkan_panfrost_newgen.so'
+try:
+    c = ctypes.CDLL(icd)
+    print('  libvulkan_panfrost_newgen.so: LOADED')
+except Exception as e:
+    print('  libvulkan_panfrost_newgen.so: ERR', repr(e))
+PY
   echo "[gpu-diag] vulkan icd files:"
   ls -la /usr/share/vulkan/icd.d/ 2>/dev/null || echo "  (missing)"
   echo "[gpu-diag] device nodes:"
