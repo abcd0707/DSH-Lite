@@ -10,7 +10,7 @@ const RUN_DIR = '/run/app';
 const READY = `${RUN_DIR}/ready.json`;
 const HEARTBEAT = `${RUN_DIR}/heartbeat`;
 const API = 1;
-const BRIDGE = 'm2.3-0.2.0';
+const BRIDGE = 'm2.4-0.2.1';
 const DSH_PKG = '/opt/dsh/node_modules/@deepseek-ai/dsh/package.json';
 const START_TIMEOUT_MS = 100_000;
 const PI_AI_NS = 'llm-pi-ai';
@@ -59,6 +59,13 @@ if (!dshVersion) {
 
 const requireFromDsh = createRequire('/opt/dsh/package.json');
 const { WebSocketServer } = requireFromDsh('ws');
+const terminalSessions = new Set();
+
+let nodePty = null;
+function getNodePty() {
+  if (!nodePty) nodePty = requireFromDsh('node-pty');
+  return nodePty;
+}
 
 function firstLine(cmd, args) {
   try {
@@ -411,6 +418,101 @@ function sendWs(ws, payload) {
   } catch {
     // 客户端已断开；由 close 处理。
   }
+}
+
+function terminalInteger(value, min, max) {
+  const n = Number(value);
+  if (!Number.isFinite(n)) return null;
+  const i = Math.floor(n);
+  return i >= min && i <= max ? i : null;
+}
+
+function handleTerminalSocket(ws) {
+  let proc = null;
+  let terminalCwd = '/root/work';
+  try {
+    const shell = fs.existsSync('/bin/bash') ? '/bin/bash' : '/bin/sh';
+    terminalCwd = fs.existsSync('/root/work') ? '/root/work' : '/root';
+    const env = {
+      ...process.env,
+      TERM: 'xterm-256color',
+      COLORTERM: 'truecolor',
+      LANG: process.env.LANG || 'C.UTF-8',
+      LC_ALL: process.env.LC_ALL || 'C.UTF-8',
+      HOME: '/root',
+      USER: 'root',
+      LOGNAME: 'root',
+      SHELL: shell,
+    };
+    proc = getNodePty().spawn(shell, shell.endsWith('/bash') ? ['-l'] : [], {
+      name: 'xterm-256color',
+      cols: 80,
+      rows: 24,
+      cwd: terminalCwd,
+      env,
+    });
+  } catch (error) {
+    sendWs(ws, { type: 'error', message: `终端启动失败：${error?.message || error}` });
+    try {
+      ws.close();
+    } catch {
+      // ignore
+    }
+    return;
+  }
+
+  terminalSessions.add(proc);
+  log(`终端已启动（pid ${proc.pid}，${terminalCwd}）`);
+  sendWs(ws, { type: 'ready', pid: proc.pid, cwd: terminalCwd });
+
+  proc.onData((data) => sendWs(ws, { type: 'output', data }));
+  proc.onExit(({ exitCode, signal }) => {
+    terminalSessions.delete(proc);
+    sendWs(ws, { type: 'exit', code: exitCode, signal });
+    try {
+      ws.close();
+    } catch {
+      // ignore
+    }
+  });
+
+  ws.on('message', (raw) => {
+    let message;
+    try {
+      message = JSON.parse(String(raw));
+    } catch {
+      return;
+    }
+    if (!message || typeof message !== 'object') return;
+    if (message.type === 'input' && typeof message.data === 'string') {
+      if (message.data.length <= 64 * 1024) proc.write(message.data);
+      return;
+    }
+    if (message.type === 'resize') {
+      const cols = terminalInteger(message.cols, 20, 500);
+      const rows = terminalInteger(message.rows, 5, 300);
+      if (cols && rows) {
+        try {
+          proc.resize(cols, rows);
+        } catch {
+          // pty 可能已经退出；由 exit 处理。
+        }
+      }
+      return;
+    }
+    if (message.type === 'ping') sendWs(ws, { type: 'pong' });
+  });
+
+  const close = () => {
+    terminalSessions.delete(proc);
+    try {
+      proc.kill();
+    } catch {
+      // 已经退出。
+    }
+  };
+  ws.on('close', close);
+  ws.on('error', close);
 }
 
 function mapDurableEvent(ws, event) {
@@ -1119,34 +1221,51 @@ async function handleHttp(req, res) {
       return;
     }
     const catalog = await bridge.modelController.catalog();
-    // 自定义渠道若无 reasoning 元数据，pi-ai 默认只报 off；仍给出常用思考档位，
-    // 让「思考深度」在模型选择面板可见，并把档位映射到标准 reasoningEffort。
-    const fallbackEfforts = [
-      { id: 'off', name: '关闭' },
-      { id: 'minimal', name: '极低' },
-      { id: 'low', name: '低' },
-      { id: 'medium', name: '中' },
-      { id: 'high', name: '高' },
-      { id: 'xhigh', name: '极高' },
-    ];
-    send(res, 200, {
-      default: catalog.default,
-      routableProviders: catalog.routableProviders,
-      groups: catalog.groups.map((group) => ({
-        id: group.id,
-        name: group.name,
-        models: group.models.map((model) => ({
+    // 只报告 DSH 真实接受的 reasoningEffort。目录里没给 reasoning.efforts 的
+    // 自定义渠道，用 resolveCallConfig 逐个试探候选档位，避免伪造档位导致
+    // UNSUPPORTED_REASONING_EFFORT，也避免把思考深度整个藏掉。
+    const candidates = ['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
+    const effortNames = {
+      off: '关闭', minimal: '极低', low: '低', medium: '中', high: '高', xhigh: '极高', max: '最大',
+    };
+    const probeEfforts = async (provider, model) => {
+      const supported = [];
+      for (const id of candidates) {
+        try {
+          await Promise.race([
+            bridge.llm.resolveCallConfig({ provider, model, reasoningEffort: id }),
+            new Promise((_, reject) => setTimeout(() => reject(new Error('probe timeout')), 1500)),
+          ]);
+          supported.push({ id, name: effortNames[id] || id });
+        } catch {
+          // 该档位不被此模型支持。
+        }
+      }
+      return supported;
+    };
+    const groups = await Promise.all(catalog.groups.map(async (group) => ({
+      id: group.id,
+      name: group.name,
+      models: await Promise.all(group.models.map(async (model) => {
+        const declared = Array.isArray(model.reasoning?.efforts) ? model.reasoning.efforts : [];
+        const efforts = declared.length > 1
+          ? declared
+          : await probeEfforts(group.id, model.id);
+        return {
           id: model.id,
           name: model.name,
           ...(model.description === undefined ? {} : { description: model.description }),
           provider: group.id,
-          efforts: (Array.isArray(model.reasoning?.efforts) && model.reasoning.efforts.length > 1)
-            ? model.reasoning.efforts
-            : fallbackEfforts,
+          efforts,
           ...(model.reasoning?.defaultEffort === undefined ? {} : { defaultEffort: model.reasoning.defaultEffort }),
           ...(model.badge === undefined ? {} : { badge: model.badge }),
-        })),
+        };
       })),
+    })));
+    send(res, 200, {
+      default: catalog.default,
+      routableProviders: catalog.routableProviders,
+      groups,
       failures: catalog.failures,
     });
     return;
@@ -1589,6 +1708,18 @@ const wss = new WebSocketServer({ noServer: true });
 
 server.on('upgrade', (req, socket, head) => {
   const url = new URL(req.url, 'http://127.0.0.1');
+  if (url.pathname === '/v1/terminal') {
+    const queryToken = url.searchParams.get('token');
+    if (req.headers.authorization !== `Bearer ${token}` && queryToken !== token) {
+      socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n');
+      socket.destroy();
+      return;
+    }
+    wss.handleUpgrade(req, socket, head, (ws) => {
+      handleTerminalSocket(ws);
+    });
+    return;
+  }
   if (url.pathname !== '/v1/events') {
     socket.destroy();
     return;
@@ -1686,6 +1817,14 @@ startupTimer = setTimeout(() => {
 }, START_TIMEOUT_MS);
 
 process.on('exit', () => {
+  for (const proc of terminalSessions) {
+    try {
+      proc.kill();
+    } catch {
+      // ignore
+    }
+  }
+  terminalSessions.clear();
   try {
     fs.rmSync(READY, { force: true });
   } catch {

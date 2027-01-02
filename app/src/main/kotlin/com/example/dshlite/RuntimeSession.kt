@@ -151,17 +151,18 @@ class RuntimeSession(
                 p.waitFor(3, TimeUnit.SECONDS)
             }
             process = null
-        } else {
-            val pid = readInitPid()
-            if (pid != null && isOurHuskInit(pid)) {
-                AndroidProcess.sendSignal(pid, 15)
-                var waited = 0
-                while (isAlive(pid) && waited < 15_000) {
-                    Thread.sleep(200)
-                    waited += 200
-                }
-                if (isAlive(pid)) AndroidProcess.sendSignal(pid, 9)
+        }
+        // 无论本进程是否持有 Process 句柄（例如冷启动后引擎已由后台运行），
+        // 都按 pidfile 清理可能残留的 husk-init，保证「卸载/重装」能真正停掉引擎。
+        val pid = readInitPid()
+        if (pid != null && isOurHuskInit(pid)) {
+            AndroidProcess.sendSignal(pid, 15)
+            var waited = 0
+            while (isAlive(pid) && waited < 15_000) {
+                Thread.sleep(200)
+                waited += 200
             }
+            if (isAlive(pid)) AndroidProcess.sendSignal(pid, 9)
         }
         paths.readyFile.delete()
         ready = null

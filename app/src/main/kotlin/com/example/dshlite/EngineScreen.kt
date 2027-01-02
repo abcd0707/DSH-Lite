@@ -341,23 +341,23 @@ fun EngineScreen(
                 .height(220.dp),
         )
 
-        if (state.installed) {
-            MochiListSection {
-                MochiListRow(
-                    title = "重新安装引擎",
-                    subtitle = "重新解压 Ubuntu / Husk / DSH 并同步当前安装包；保留 /root/work、对话与模型配置",
-                    chevron = true,
-                    enabled = !busy,
-                    onClick = { confirmReinstall = true },
-                )
-                MochiListRow(
-                    title = "卸载运行环境",
-                    subtitle = "删除本机 Ubuntu、DSH、对话与模型配置，下次打开会重新进入初始化",
-                    destructive = true,
-                    chevron = true,
-                    onClick = { confirmUninstall = true },
-                )
-            }
+        // 引擎启动失败或安装中断时，这两个入口也必须可用，否则用户无法恢复。
+        MochiListSection {
+            MochiListRow(
+                title = "重新安装引擎",
+                subtitle = "重新解压 Ubuntu / Husk / DSH 并同步当前安装包；保留 /root/work、对话与模型配置",
+                chevron = true,
+                enabled = !busy,
+                onClick = { confirmReinstall = true },
+            )
+            MochiListRow(
+                title = "卸载运行环境",
+                subtitle = "删除本机 Ubuntu、DSH、对话与模型配置，下次打开会重新进入初始化",
+                destructive = true,
+                chevron = true,
+                enabled = !busy,
+                onClick = { confirmUninstall = true },
+            )
         }
         Spacer(Modifier.height(24.dp))
     }

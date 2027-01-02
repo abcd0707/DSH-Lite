@@ -33,6 +33,7 @@ private sealed interface AppScreen {
     data object Setup : AppScreen
     data object Chat : AppScreen
     data object Settings : AppScreen
+    data object Terminal : AppScreen
     data object ModelChannels : AppScreen
     data class ProviderDetail(val provider: ProviderItem) : AppScreen
     data class ProviderForm(val initial: ProviderItem?) : AppScreen
@@ -86,6 +87,7 @@ fun DSHLiteApp() {
     ) {
         screen = when (current) {
             AppScreen.Settings -> AppScreen.Chat
+            AppScreen.Terminal -> AppScreen.Settings
             AppScreen.ModelChannels -> if (channelsReturnChat) AppScreen.Chat else AppScreen.Settings
             is AppScreen.ProviderDetail -> AppScreen.ModelChannels
             is AppScreen.ProviderForm -> formReturn
@@ -150,6 +152,7 @@ fun DSHLiteApp() {
                 screen = AppScreen.ModelChannels
             },
             onOpenEngine = { screen = AppScreen.Engine },
+            onOpenTerminal = { screen = AppScreen.Terminal },
             onOpenBackground = { screen = AppScreen.Background },
             onOpenExtensions = { screen = AppScreen.Extensions },
             onOpenFiles = { screen = AppScreen.Files },
@@ -190,6 +193,9 @@ fun DSHLiteApp() {
             onBack = { screen = AppScreen.Settings },
             onUninstalled = { screen = AppScreen.Setup },
             onOpenChat = { screen = AppScreen.Chat },
+        )
+        AppScreen.Terminal -> TerminalScreen(
+            onBack = { screen = AppScreen.Settings },
         )
         AppScreen.Background -> BackgroundSettingsScreen(
             onBack = { screen = AppScreen.Settings },

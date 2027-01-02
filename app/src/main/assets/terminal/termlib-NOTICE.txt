@@ -1,0 +1,4 @@
+ConnectBot termlib
+Copyright 2025 Kenny Root
+https://github.com/connectbot/termlib
+Licensed under the Apache License, Version 2.0.

@@ -66,6 +66,9 @@ object ChatController {
     @Volatile private var createRequestId: String? = null
     @Volatile private var wsGeneration: Int = 0
     @Volatile private var currentWs: WebSocket? = null
+    private val modelSelectLock = Any()
+    @Volatile private var pendingModelSelection: ModelSelection? = null
+    @Volatile private var modelSelectJob: Job? = null
 
     private fun newId(): Long = nextId.getAndIncrement()
 
@@ -476,41 +479,89 @@ object ChatController {
         }
     }
 
-    /** 选择当前会话的模型；DSH 会同时把它保存为新会话的默认模型。 */
+    /**
+     * 选择当前会话的模型，并保存为新会话默认。
+     *
+     * 模型选择面板允许先点模型、马上再点思考深度；两个请求如果并发返回，
+     * 先发的模型请求可能晚到并覆盖后发的思考深度。这里用单条队列按点击顺序
+     * 提交，保证最后一次选择既落到当前会话，也落到默认设置。
+     */
     fun selectModel(selection: ModelSelection) {
         val ready = currentReady ?: return
-        val sid = sessionId
         _state.update { it.copy(error = null) }
-        scope.launch {
-            try {
-                val response = if (sid != null) {
-                    request(
-                        ready,
-                        "POST",
-                        "/v1/sessions/${URLEncoder.encode(sid, "UTF-8")}/model",
-                        selectionJson(selection),
-                    )
-                } else {
-                    request(ready, "POST", "/v1/default-model", selectionJson(selection))
+        // 先乐观更新 UI：思考深度按钮马上显示新档位，不必等 HTTP/事件流返回。
+        _state.update { s ->
+            s.copy(
+                selection = selection,
+                catalog = s.catalog?.copy(default = selection),
+            )
+        }
+        synchronized(modelSelectLock) {
+            pendingModelSelection = selection
+            if (modelSelectJob?.isActive == true) return
+            modelSelectJob = scope.launch {
+                while (true) {
+                    val next = synchronized(modelSelectLock) {
+                        val value = pendingModelSelection
+                        pendingModelSelection = null
+                        value
+                    } ?: break
+                    applyModelSelection(ready, next)
                 }
-                if (response.code == 200) {
-                    val selected = response.json?.optJSONObject("selected")
-                        ?.let { ModelSelection.fromJson(it) }
-                        ?: response.json?.optJSONObject("selection")?.let { ModelSelection.fromJson(it) }
-                        ?: selection
-                    _state.update { s ->
-                        // selectModel 在 DSH 里会同时把当前模型保存为新会话默认。
-                        s.copy(
-                            selection = selected,
-                            catalog = s.catalog?.copy(default = selected),
-                            modelReady = true,
+            }
+        }
+    }
+
+    private suspend fun applyModelSelection(ready: ReadyInfo, selection: ModelSelection) {
+        val sid = sessionId
+        try {
+            val response = if (sid != null) {
+                request(
+                    ready,
+                    "POST",
+                    "/v1/sessions/${URLEncoder.encode(sid, "UTF-8")}/model",
+                    selectionJson(selection),
+                )
+            } else {
+                request(ready, "POST", "/v1/default-model", selectionJson(selection))
+            }
+            if (response.code != 200) {
+                _state.update { it.copy(error = response.message()) }
+                return
+            }
+            val selected = response.json?.optJSONObject("selected")
+                ?.let { ModelSelection.fromJson(it) }
+                ?: response.json?.optJSONObject("selection")?.let { ModelSelection.fromJson(it) }
+                ?: selection
+            _state.update { s ->
+                s.copy(
+                    selection = selected,
+                    catalog = s.catalog?.copy(default = selected),
+                    modelReady = true,
+                )
+            }
+            if (sid != null) {
+                // DSH 的 session/model 会尝试保存默认设置，但不同 profile 下
+                // defaultSave 可能失败或跳过；再显式保存一次，确保思考深度
+                // 跟模型一起成为新对话默认。
+                val saved = request(ready, "POST", "/v1/default-model", selectionJson(selected))
+                if (saved.code != 200) {
+                    _state.update {
+                        it.copy(
+                            error = "已切换当前会话，但保存默认模型失败：${saved.message()}",
+                            selection = selection,
+                            catalog = it.catalog?.copy(default = selection),
                         )
                     }
-                } else {
-                    _state.update { it.copy(error = response.message()) }
                 }
-            } catch (t: Throwable) {
-                _state.update { it.copy(error = "切换模型失败：${t.message ?: t.javaClass.simpleName}") }
+            }
+        } catch (t: Throwable) {
+            _state.update {
+                it.copy(
+                    error = "切换模型失败：${t.message ?: t.javaClass.simpleName}",
+                    selection = selection,
+                    catalog = it.catalog?.copy(default = selection),
+                )
             }
         }
     }

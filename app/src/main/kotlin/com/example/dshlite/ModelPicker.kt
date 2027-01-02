@@ -30,7 +30,6 @@ import kotlinx.collections.immutable.toImmutableList
 import ui.feice.mochi.basic.MochiButton
 import ui.feice.mochi.basic.MochiButtonStyle
 import ui.feice.mochi.basic.MochiChip
-import ui.feice.mochi.basic.MochiSegmentedControl
 import ui.feice.mochi.basic.MochiSheet
 import ui.feice.mochi.basic.MochiSheetContent
 import ui.feice.mochi.basic.MochiSheetHeader
@@ -130,18 +129,30 @@ fun ModelPickerSheet(
                     color = colors.onSurfaceVariant,
                 )
                 val efforts = selectedModel.efforts
-                MochiSegmentedControl(
-                    selectedIndex = efforts.indexOfFirst { it.id == pending?.reasoningEffort }.coerceAtLeast(0),
-                    onSelect = { i ->
-                        val sel = pending ?: return@MochiSegmentedControl
-                        val effort = efforts.getOrNull(i)?.id ?: return@MochiSegmentedControl
-                        val next = sel.copy(reasoningEffort = effort)
-                        pending = next
-                        onSelect(next)
-                    },
-                    items = efforts.map { it.name }.toImmutableList(),
-                    modifier = Modifier.fillMaxWidth(),
-                )
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    efforts.chunked(4).forEach { row ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            row.forEach { effort ->
+                                MochiChip(
+                                    label = effort.name,
+                                    selected = pending?.reasoningEffort == effort.id,
+                                    onClick = {
+                                        val sel = pending ?: return@MochiChip
+                                        val next = sel.copy(reasoningEffort = effort.id)
+                                        pending = next
+                                        onSelect(next)
+                                    },
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
+                            if (row.size < 4) repeat(4 - row.size) { Spacer(Modifier.weight(1f)) }
+                        }
+                    }
+                }
+                Spacer(Modifier.height(4.dp))
             }
             MochiButton(
                 onClick = {

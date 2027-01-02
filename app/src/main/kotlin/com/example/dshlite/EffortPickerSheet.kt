@@ -1,19 +1,16 @@
 package com.example.dshlite
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
-import kotlinx.collections.immutable.toImmutableList
-import ui.feice.mochi.basic.MochiSegmentedControl
+import ui.feice.mochi.basic.MochiChip
 import ui.feice.mochi.basic.MochiSheet
 import ui.feice.mochi.basic.MochiSheetContent
 import ui.feice.mochi.basic.MochiSheetHeader
@@ -32,7 +29,6 @@ fun EffortPickerSheet(
     val sheet = rememberMochiSheetState()
     LaunchedEffect(Unit) { sheet.show() }
     val colors = MochiTheme.colorScheme
-    var selectedIndex by remember { mutableStateOf(efforts.indexOfFirst { it.id == current }.coerceAtLeast(0)) }
     MochiSheet(sheet, onDismiss = onDismiss) {
         MochiSheetHeader("思考深度")
         MochiSheetContent {
@@ -41,17 +37,27 @@ fun EffortPickerSheet(
                 color = colors.onSurfaceVariant,
                 style = MochiTheme.textStyles.footnote,
             )
-            MochiSegmentedControl(
-                selectedIndex = selectedIndex,
-                onSelect = { index ->
-                    selectedIndex = index
-                    val effort = efforts.getOrNull(index) ?: return@MochiSegmentedControl
-                    onSelect(effort.id)
-                    onDismiss()
-                },
-                items = efforts.map { it.name }.toImmutableList(),
-                modifier = Modifier.fillMaxWidth(),
-            )
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                efforts.chunked(4).forEach { row ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        row.forEach { effort ->
+                            MochiChip(
+                                label = effort.name,
+                                selected = effort.id == current,
+                                onClick = {
+                                    onSelect(effort.id)
+                                    onDismiss()
+                                },
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                        if (row.size < 4) repeat(4 - row.size) { Spacer(Modifier.weight(1f)) }
+                    }
+                }
+            }
             Spacer(Modifier.height(8.dp))
         }
     }

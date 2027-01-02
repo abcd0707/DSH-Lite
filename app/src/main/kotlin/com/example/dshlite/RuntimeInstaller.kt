@@ -190,6 +190,15 @@ class RuntimeInstaller(
         paths.servicesConf.parentFile?.mkdirs()
         src.copyTo(paths.servicesConf, overwrite = true)
 
+        // apt 在 Android 非 Root 的 Husk 用户态下不能降权到 _apt；
+        // 每次启动都同步，已装好 rootfs 的设备覆盖安装后即可直接 apt install。
+        val aptConf = File(paths.engineDir, "99dshlite-apt.conf")
+        if (aptConf.isFile) {
+            val aptConfDir = File(paths.rootfsDir, "etc/apt/apt.conf.d")
+            aptConfDir.mkdirs()
+            aptConf.copyTo(File(aptConfDir, "99dshlite-apt.conf"), overwrite = true)
+        }
+
         // 覆盖安装的增量运行时：已装好的 rootfs 不会重新解包，这里把新增的
         // GPU 依赖库和 PATH 工具链补进现有 rootfs，只在标记不存在时执行一次。
         // v7：移除 5 个绝对符号链接，修复 Android toybox tar 解包失败。

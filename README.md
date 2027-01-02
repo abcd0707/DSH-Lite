@@ -25,6 +25,7 @@ DSH Lite 是一个运行在 Android 上的本地 AI 编程智能体客户端。�
 
 - **环境初始化**：首次打开后有欢迎页和运行环境安装页，显示安装进度、预计时间与日志；安装完成后自动启动引擎。
 - **本地引擎管理**：可以启动、停止、重启本机 DSH；查看引擎状态、Node/DSH 信息和日志，也可以卸载运行环境。
+- **apt 安装兼容**：启动时自动同步 `APT::Sandbox::User "root"`，避免 Android 非 Root 环境下 apt 降权到 `_apt` 失败，可直接 `apt install vkmark/ssh` 等 Ubuntu 软件包。
 - **对话**：流式回复、Markdown 文本、代码复制、思考内容折叠、token 用量、停止生成、新建对话。
 - **工具卡**：显示终端命令与输出、read/grep/glob/web 等工具结果，以及 write/edit/apply_patch 的行级 diff。
 - **模型渠道**：支持 DeepSeek API Key；支持自定义 OpenAI-compatible、OpenAI Responses、Anthropic Messages、Google Gemini 兼容渠道；支持发现模型、选择模型和设置新对话默认模型。
@@ -40,7 +41,7 @@ DSH Lite 是一个运行在 Android 上的本地 AI 编程智能体客户端。�
 - **重新安装引擎**：「本机引擎」页提供「重新安装引擎」，可在保留 `/root/work`、对话与模型配置的前提下重新解压 Ubuntu / Husk / DSH 并同步当前安装包；另有「卸载运行环境」用于彻底清除。
 - **交付文件卡片**：AI 调用 `present` 交付的文件会在聊天中显示为文件卡片，点击直接弹出系统「用其他应用打开」选择面板。
 - **主题切换**：「设置」页提供跟随系统 / 浅色 / 深色三种 Mochi 主题，选择会持久化保存。
-- **思考深度调节**：输入框上方新增「思考：」入口，可直接切换当前模型的 `reasoningEffort` 档位，无需重选模型。
+- **思考深度调节**：输入框上方新增「思考：」入口，可直接切换当前模型的 `reasoningEffort` 档位，无需重选模型；模型选择面板和独立面板的选择都会保存为新对话默认；只显示 DSH 实际支持的档位（如 DeepSeek 的 关闭/低/高/极高），避免选择无效档位。
 - **界面优化**：启用 Mochi 液态玻璃材质（栏、菜单、弹窗与面板），页面切换带淡入淡出与滑动动画；设置/引擎/交付文件使用 Python 生成的矢量图标替代纯文字标识。
 - **插件与技能管理**：「设置 → 插件与技能」列出已安装的 DSH 插件（可启停）与技能；引擎启动时自动把 DSH 内置技能（来自官方 MIT npm 包）安装到用户技能目录。
 - **上传文件与图片**：输入框左侧的「+」可选择文件/图片，发送时图片以 base64 内联传给模型，其它文件落到 `/root/work/uploads` 并把路径附在消息中供工具读取（单个文件上限 8 MB）。
@@ -48,6 +49,8 @@ DSH Lite 是一个运行在 Android 上的本地 AI 编程智能体客户端。�
 - **图形诊断与编译工具链**：增量运行时（v4）包含 `vulkaninfo`、`eglinfo`、`glxinfo`、`es2_info` 以及最小 `gcc`/`make`/`pkg-config`/C 标准库头文件，便于验证 OpenGL/Vulkan 与编译原生扩展。
 - **交付文件保存到下载目录**：交付文件卡片除「用其他应用打开」外，新增「保存」按钮直接把文件复制到 `/sdcard/Download`。
 - **内置文件管理器**：「设置 → 文件管理」可浏览 `/root/work` 与 `/sdcard/Download`，支持返回上级、新建文件夹、上传文件、预览文本、打开文件与删除。
+- **本机终端**：「设置 → 终端」通过 node-pty 启动 Ubuntu 24.04 的交互式 bash，界面使用 ConnectBot termlib（libvterm）的原生 Compose 终端渲染，支持 ANSI 颜色、窗口调整、滚动回看和移动端 Ctrl-C/Esc/Tab 快捷键；退出终端页后会话保持，重新进入继续同一个 shell；键盘收起后点击终端可再次弹出。终端依赖本机引擎运行。引擎启动失败时，引擎页仍可直接使用「卸载运行环境」和「重新安装引擎」恢复。
+- **旧 Android 兼容**：Android 11 及以下自动关闭 Mochi 的 GLSL 模糊效果，避免旧 HWUI 在 `HardwareRenderer.setSurface(null)` 处空指针崩溃。
 
 当前界面和功能还在不断调整，以上列表不是最终产品范围。
 

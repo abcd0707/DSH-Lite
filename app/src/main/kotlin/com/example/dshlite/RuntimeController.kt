@@ -273,6 +273,9 @@ object RuntimeController {
         log("开始启动引擎")
         scope.launch {
             try {
+                // 上次启动失败可能留下半死的 husk-init；新启动前先清掉，
+                // 避免它持有旧 ready.json 或端口导致再次失败。
+                runCatching { s.stop() }
                 ins.syncEngine()
                 val r = s.start()
                 val probe = s.fetchProbe()
@@ -289,7 +292,7 @@ object RuntimeController {
                 log("引擎已运行")
             } catch (t: Throwable) {
                 log("启动失败：${t.message}")
-                runCatching { s.stop() }
+                // 不在这里强杀：让用户能在引擎页查看日志，并直接点「卸载/重装」。
                 _state.update {
                     it.copy(
                         phase = Phase.FAILED,

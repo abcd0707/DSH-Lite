@@ -22,6 +22,7 @@ fun SettingsHubScreen(
     onBack: () -> Unit,
     onOpenModelChannels: () -> Unit,
     onOpenEngine: () -> Unit,
+    onOpenTerminal: () -> Unit,
     onOpenBackground: () -> Unit,
     onOpenExtensions: () -> Unit,
     onOpenFiles: () -> Unit,
@@ -58,6 +59,13 @@ fun SettingsHubScreen(
                 },
                 chevron = true,
                 onClick = onOpenEngine,
+            )
+            MochiListRow(
+                leading = { AppIcon(R.drawable.ic_terminal, MochiTheme.colorScheme.primary) },
+                title = "终端",
+                subtitle = "在本机 Ubuntu 24.04 里执行 bash 命令",
+                chevron = true,
+                onClick = onOpenTerminal,
             )
         }
         MochiListSection(header = "后台") {
